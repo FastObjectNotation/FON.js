@@ -15,8 +15,93 @@ use crate::deserialize::*;
 use crate::dump::*;
 use crate::error::*;
 use crate::nesting::*;
+use crate::query::*;
 use crate::scalar::*;
 use crate::serialize::*;
+
+
+#[test]
+fn select_snapshots_transfer_once_and_edits_require_an_output() {
+    let mut error: FonError = new_error();
+    let (input, len): (*const u8, i64) = key("x=i:1,y=i:5\nx=i:7,y=i:6");
+    let dump: *mut c_void = fon_deserialize_dump(input, len, 1, &mut error);
+    let (sql, len): (*const u8, i64) = key("SELECT x, x WHERE x >= 1 ORDER BY x DESC");
+    let query: *mut c_void = fon_select_parse(sql, len, &mut error);
+    let mut matched: i32 = 0;
+    assert_eq!(fon_select_matches(query, fon_dump_get(dump, 0), &mut matched, &mut error), FON_OK);
+    assert_eq!(matched, 1);
+    let rows: *mut c_void = fon_dump_select(dump, query, 2, 0, &mut error);
+    let ids: *mut c_void = fon_dump_select(dump, query, 1, 1, &mut error);
+    fon_select_free(query);
+    let (edit, len): (*const u8, i64) = key("DELETE WHERE x = 7");
+    let mut affected: i64 = 0;
+    assert_eq!(
+        fon_dump_execute(dump, edit, len, 1, ptr::null_mut(), &mut error),
+        FON_ERROR_INVALID_ARGUMENT
+    );
+    assert_eq!(fon_dump_execute(dump, edit, len, 1, &mut affected, &mut error), FON_OK);
+    assert_eq!(affected, 1);
+    fon_dump_free(dump);
+    let mut buffer: [u64; 2] = [9, 9];
+    let mut count: i64 = 0;
+    assert_eq!(fon_rows_size(rows), 2);
+    assert_eq!(
+        fon_rows_ids(ids, buffer.as_mut_ptr(), 1, &mut count, &mut error),
+        FON_ERROR_BUFFER_TOO_SMALL
+    );
+    assert_eq!(count, 2);
+    assert_eq!(fon_rows_ids(ids, buffer.as_mut_ptr(), 2, &mut count, &mut error), FON_OK);
+    assert_eq!(buffer, [1, 0]);
+    assert!(fon_rows_take(ids, 0, &mut error).is_null());
+    assert_eq!(error.code, FON_ERROR_NOT_FOUND);
+    fon_rows_free(ids);
+    let row: *mut c_void = fon_rows_take(rows, 0, &mut error);
+    assert!(!row.is_null());
+    assert!(fon_rows_take(rows, 0, &mut error).is_null());
+    assert!(fon_rows_take(rows, -1, &mut error).is_null());
+    fon_rows_free(rows);
+    let record: &fon::FonCollection = unsafe { collection_ref(row).unwrap() };
+    assert_eq!(record.get("x"), Some(&fon::FonValue::Int(7)));
+    assert_eq!(record.len(), 1);
+    fon_collection_free(row);
+}
+
+
+#[test]
+fn detached_index_keeps_lookups_and_recovers_from_wrong_length() {
+    let mut error: FonError = new_error();
+    let (input, len): (*const u8, i64) = key("x=i:7\r\nx=i:1");
+    let (field, size): (*const u8, i64) = key("x");
+    let indexed: *mut c_void = fon_indexed_open(input, len, 0, field, size, &mut error);
+    assert_eq!(fon_indexed_size(indexed), 2);
+    let (sql, sql_len): (*const u8, i64) = key("CREATE INDEX ON y");
+    assert_eq!(fon_indexed_execute(indexed, sql, sql_len, 0, &mut error), FON_OK);
+    assert_eq!(fon_indexed_detach(indexed, &mut error), FON_OK);
+    assert!(fon_indexed_get(indexed, 1, &mut error).is_null());
+    let mut start: u64 = 0;
+    let mut end: u64 = 0;
+    assert_eq!(fon_indexed_range(indexed, 0, &mut start, &mut end, &mut error), FON_OK);
+    assert_eq!((start, end), (0, 7));
+    let probe: *mut c_void = fon_collection_create();
+    assert_eq!(put_int(probe, "value", 1, FON_PUT_ADD), FON_OK);
+    let mut id: u64 = 0;
+    let mut actual: i64 = 0;
+    assert_eq!(
+        fon_indexed_lookup(indexed, field, size, probe, &mut id, 1, &mut actual, &mut error),
+        FON_OK
+    );
+    assert_eq!((actual, id), (1, 1));
+    fon_collection_free(probe);
+    assert_eq!(fon_indexed_rebind(indexed, input, len - 1, 0, &mut error), FON_ERROR_INVALID_ARGUMENT);
+    assert_eq!(fon_indexed_rebind(indexed, input, len, 0, &mut error), FON_OK);
+    let (select, size): (*const u8, i64) = key("SELECT * WHERE x = 7");
+    let query: *mut c_void = fon_select_parse(select, size, &mut error);
+    let rows: *mut c_void = fon_indexed_select(indexed, query, 1, &mut error);
+    fon_select_free(query);
+    fon_indexed_free(indexed);
+    assert_eq!(fon_rows_size(rows), 1);
+    fon_rows_free(rows);
+}
 
 
 fn new_error() -> FonError {

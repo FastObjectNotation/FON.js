@@ -17,7 +17,7 @@
     "prebuilds/"
   ],
   "scripts": {
-    "test": "node --expose-gc --test --test-concurrency=1 test/roundtrip.test.js test/strings.test.js test/enumeration.test.js test/mutation.test.js test/views.test.js test/ownership.test.js test/serialize.test.js test/strict.test.js",
+    "test": "node --expose-gc --test --test-concurrency=1 test/roundtrip.test.js test/strings.test.js test/enumeration.test.js test/mutation.test.js test/views.test.js test/ownership.test.js test/serialize.test.js test/strict.test.js test/query.test.js",
     "build": "cargo build --release --manifest-path native/Cargo.toml"
   },
   "keywords": [

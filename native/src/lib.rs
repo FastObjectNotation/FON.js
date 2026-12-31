@@ -9,6 +9,7 @@
 //! - `collection`: collection lifecycle, clone, keys, kinds, removal, put/lookup helpers.
 //! - `scalar`, `array`, `nesting`: typed values, arrays, and nested collections.
 //! - `dump`: dump lifecycle, ids, borrowed records, put/remove, generations.
+//! - `query`: compiled queries, owned result rows and indexed reads.
 //! - `serialize`, `deserialize`: text and buffer I/O.
 //!
 //! Every `#[no_mangle] extern "C"` function keeps the symbol name declared in `fon.h`.
@@ -20,6 +21,7 @@ mod deserialize;
 mod dump;
 mod error;
 mod nesting;
+mod query;
 mod scalar;
 mod serialize;
 

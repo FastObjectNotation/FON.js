@@ -305,6 +305,57 @@ void*   fon_deserialize_collection(const uint8_t* data, int64_t len, FonError* e
 void*   fon_deserialize_from_file(const uint8_t* path, int64_t path_len, int32_t max_threads, FonError* err); /* OWNED; missing file -> FON_ERROR_FILE_NOT_FOUND */
 
 
+/* ==================== QUERIES ==================== */
+/* A parsed SELECT is reusable. matches checks only its WHERE condition.
+ * dump_select returns OWNED rows in query order. With ids_only = 1 it skips
+ * copying values. Otherwise each position holds an independent projection.
+ * dump_execute accepts UPDATE and DELETE and returns the affected count. */
+void* fon_select_parse(const uint8_t* sql, int64_t len, FonError* err);
+void fon_select_free(void* query);
+int32_t fon_select_matches(void* query, void* collection, int32_t* matched, FonError* err);
+void* fon_dump_select(void* dump, void* query, int32_t max_threads, int32_t ids_only, FonError* err);
+int32_t fon_dump_execute(
+    void* dump, const uint8_t* sql, int64_t len, int32_t max_threads, int64_t* affected, FonError* err
+);
+
+void fon_rows_free(void* rows);
+int64_t fon_rows_size(void* rows);
+int32_t fon_rows_ids(void* rows, uint64_t* buffer, int64_t capacity, int64_t* actual, FonError* err);
+/* Transfers an OWNED collection once per zero-based position. Missing,
+ * previously taken and ids-only rows return FON_ERROR_NOT_FOUND. */
+void* fon_rows_take(void* rows, int64_t position, FonError* err);
+
+
+/* ==================== INDEXED READS ==================== */
+/* is_path = 1 opens a UTF-8 path read-only. 0 copies the input bytes.
+ * fields is a LF-separated list of nonempty keys, or empty for offsets only.
+ * The OWNED handle never writes files. Keep the source unchanged while open.
+ * get returns an OWNED collection. get and range report FON_ERROR_NOT_FOUND
+ * for missing ids. Ranges are byte offsets with an exclusive end.
+ * select returns OWNED rows. execute accepts CREATE INDEX ON field, or
+ * a single raw field name when is_field = 1. */
+void* fon_indexed_open(
+    const uint8_t* source, int64_t len, int32_t is_path,
+    const uint8_t* fields, int64_t fields_len, FonError* err
+);
+void fon_indexed_free(void* indexed);
+int64_t fon_indexed_size(void* indexed);
+void* fon_indexed_get(void* indexed, uint64_t id, FonError* err);
+void* fon_indexed_select(void* indexed, void* query, int32_t max_threads, FonError* err);
+int32_t fon_indexed_execute(void* indexed, const uint8_t* text, int64_t len, int32_t is_field, FonError* err);
+int32_t fon_indexed_range(void* indexed, uint64_t id, uint64_t* start, uint64_t* end, FonError* err);
+/* probe is a borrowed collection with a scalar under the key "value".
+ * FON_ERROR_NOT_FOUND means no usable index. Zero matches is FON_OK. */
+int32_t fon_indexed_lookup(
+    void* indexed, const uint8_t* field, int64_t len, void* probe,
+    uint64_t* buffer, int64_t capacity, int64_t* actual, FonError* err
+);
+/* detach closes the source and retains size, ranges and lookups.
+ * Rebind a detached handle only to identical data. Only length is checked. */
+int32_t fon_indexed_detach(void* indexed, FonError* err);
+int32_t fon_indexed_rebind(void* indexed, const uint8_t* source, int64_t len, int32_t is_path, FonError* err);
+
+
 #ifdef __cplusplus
 }
 #endif

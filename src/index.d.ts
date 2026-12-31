@@ -267,6 +267,15 @@ export class FonDump {
 
     [Symbol.iterator](): IterableIterator<[number | bigint, FonCollection]>;
 
+    /** Independent projections in query order. Each result owns its record. */
+    select(query: string | FonSelect, maxThreads?: number): FonRow[];
+
+    /** Ordered record IDs without copying field values. */
+    selectIds(query: string | FonSelect, maxThreads?: number): FonId[];
+
+    /** Apply an UPDATE or DELETE and return the number of affected records. */
+    execute(sql: string, maxThreads?: number): number;
+
     /**
      * Serializes the whole dump to a multi-line FON string.
      * @param maxThreads 0 uses all cores; a positive value caps the worker threads.
@@ -282,6 +291,52 @@ export class FonDump {
     /** Reads a dump from a file into a new owned dump. */
     static deserializeFromFile(filePath: string, maxThreads?: number): FonDump;
 }
+
+export type FonId = number | bigint;
+export type FonRow = [id: FonId, record: FonCollection];
+
+
+/** Reusable SELECT plan. */
+export class FonSelect {
+    readonly disposed: boolean;
+
+    constructor(sql: string);
+    static parse(sql: string): FonSelect;
+    /** Evaluate WHERE without applying ORDER BY or LIMIT. */
+    matches(record: FonCollection): boolean;
+    free(): void;
+    [Symbol.dispose](): void;
+}
+
+
+/** Read-only source with an in-memory offset table and optional scalar indexes. */
+export class FonIndexedFile {
+    readonly disposed: boolean;
+    readonly size: number;
+
+    constructor(source: string | Uint8Array, fields?: readonly string[]);
+    static open(path: string, fields?: readonly string[]): FonIndexedFile;
+    static fromBytes(data: Uint8Array, fields?: readonly string[]): FonIndexedFile;
+    /** The caller owns the returned record. */
+    get(id: FonId): FonCollection | null;
+    /** The exclusive end includes the line terminator. */
+    byteRange(id: FonId): [start: FonId, end: FonId] | null;
+    /** Null for no usable index, an empty array for no matches. */
+    lookup(field: string, value: string | number | bigint | boolean): FonId[] | null;
+    select(query: string | FonSelect, maxThreads?: number): FonRow[];
+    createIndex(field: string): void;
+    /** Accepts CREATE INDEX ON field only. */
+    execute(sql: string): void;
+    /** Release the source and keep offsets and lookups available. */
+    detach(): void;
+    /** Requires identical data. Only the length is checked. */
+    rebindFile(path: string): void;
+    /** Requires identical data. Only the length is checked. */
+    rebindBytes(data: Uint8Array): void;
+    free(): void;
+    [Symbol.dispose](): void;
+}
+
 
 // ---- Exported functions ----
 

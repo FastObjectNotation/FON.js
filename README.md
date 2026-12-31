@@ -228,6 +228,61 @@ parsed.free();
 
 Both settings are process-wide.
 
+### Queries and indexed reads
+
+An indexed source scans the input once and keeps record offsets and requested
+scalar indexes in memory. Put grouping keys such as `canvasId` before large assets
+and specify them at open time. Equality and `IN` can then narrow the records read.
+Projection skips unrequested values. Use a full parse to validate every field.
+The library opens paths read-only and writes no index or cache files.
+
+```js
+import { FonDump, FonIndexedFile, FonSelect } from 'fastobjectnotation';
+
+
+const data = Buffer.from('canvasId=i:1,x=i:10\ncanvasId=i:37,x=i:80\n');
+const query = FonSelect.parse('SELECT x WHERE canvasId = 37 ORDER BY x DESC LIMIT 10');
+const drawing = FonIndexedFile.fromBytes(data, ['canvasId']);
+const dump = FonDump.deserialize(data.toString());
+try {
+    console.log(drawing.lookup('canvasId', 37));
+    for (const [id, record] of drawing.select(query)) {
+        console.log(id, record.getInt('x'));
+        record.free();
+    }
+    console.log(query.matches(dump.get(1)), dump.selectIds(query));
+    dump.execute('UPDATE SET x = x + 10 WHERE canvasId = 37');
+    dump.execute('DELETE WHERE canvasId = 1');
+} finally {
+    dump.free();
+    drawing.free();
+    query.free();
+}
+```
+
+Use `FonIndexedFile.open(path, ['canvasId', 'layer'])` for a file on disk.
+`fromBytes` stores a copy. `drawing.size` gives the record count.
+`get(id)` returns an owned record and `byteRange(id)` returns the start and
+exclusive end including the line ending. Both return `null` for an absent ID.
+`lookup(field, value)` returns `null` without a usable index and `[]` for no matches.
+Use `bigint` for integers above the safe range.
+`createIndex('layer')` and `execute('CREATE INDEX ON layer')` add an index by scanning again.
+
+Use `detach()` to release the source and keep offsets and lookups. Call
+`rebindFile(path)` or `rebindBytes(data)` only with identical data. The library checks
+length alone. Rebuild the index after a save, checkout or merge.
+
+Both `select(query, maxThreads = 0)` methods accept SQL or a reusable `FonSelect`.
+Each result is an array of original IDs paired with independently owned collections.
+For an in-memory dump, `selectIds` avoids copying field values.
+Use `free()` or `Symbol.dispose` to release resources.
+
+Queries support comparisons, `AND`, `OR`, `IN`, inclusive `BETWEEN`, `EXISTS`,
+`ORDER BY` and `LIMIT`. A projected path such as `meta.z` becomes a literal key
+in the result. Missing fields are omitted. Use `SELECT *` for full records.
+`UPDATE` and `DELETE` require `WHERE` and return the affected count. A failed
+arithmetic update leaves the original values intact.
+
 ## Memory and lifetime
 
 - **Owned objects** are created by `new FonCollection()`, `new FonDump()`,
@@ -333,6 +388,9 @@ Other members:
 | `removeMany(ids)`                         | Removes several records; returns how many were removed. |
 | `has(id)`                                 | `true` when the id is present. |
 | `ids()`                                   | Live ids in ascending order. Ids above `Number.MAX_SAFE_INTEGER` are returned as `bigint`. |
+| `select(query, maxThreads?)`              | Ordered pairs of IDs and owned projections. |
+| `selectIds(query, maxThreads?)`           | Only matching IDs in query order. |
+| `execute(sql, maxThreads?)`               | Apply an UPDATE or DELETE in memory. |
 | `get(id)`                                 | Record view, or `null` when the id is absent. |
 | `entries()` / `[Symbol.iterator]()`       | `[id, view]` pairs in ascending id order. |
 | `serialize(maxThreads?)`                  | The whole dump as a multi-line string. `0` uses all cores. |

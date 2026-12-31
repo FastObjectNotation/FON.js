@@ -28,6 +28,7 @@ import fs from 'fs';
 // ==================== CONSTANTS ====================
 
 const FON_OK = 0;
+const FON_ERROR_NOT_FOUND = 6;
 const FON_PUT_ADD = 0;
 const FON_PUT_SET = 1;
 const FON_PUT_UPSERT = 2;
@@ -263,6 +264,38 @@ const ffi_fon_serialize_to_file = lib.func('fon_serialize_to_file', 'int32', ['v
 const ffi_fon_deserialize_dump = lib.func('fon_deserialize_dump', 'void *', ['uint8 *', 'int64', 'int32', INOUT_ERR]);
 const ffi_fon_deserialize_collection = lib.func('fon_deserialize_collection', 'void *', ['uint8 *', 'int64', INOUT_ERR]);
 const ffi_fon_deserialize_from_file = lib.func('fon_deserialize_from_file', 'void *', ['uint8 *', 'int64', 'int32', INOUT_ERR]);
+
+const ffi_fon_select_parse = lib.func('fon_select_parse', 'void *', ['uint8 *', 'int64', INOUT_ERR]);
+const ffi_fon_select_free = lib.func('fon_select_free', 'void', ['void *']);
+const ffi_fon_select_matches = lib.func('fon_select_matches', 'int32', ['void *', 'void *', OUT_I32, INOUT_ERR]);
+const ffi_fon_dump_select = lib.func('fon_dump_select', 'void *', ['void *', 'void *', 'int32', 'int32', INOUT_ERR]);
+const ffi_fon_dump_execute = lib.func(
+    'fon_dump_execute', 'int32', ['void *', 'uint8 *', 'int64', 'int32', OUT_I64, INOUT_ERR]
+);
+const ffi_fon_rows_free = lib.func('fon_rows_free', 'void', ['void *']);
+const ffi_fon_rows_size = lib.func('fon_rows_size', 'int64', ['void *']);
+const ffi_fon_rows_ids = lib.func('fon_rows_ids', 'int32', ['void *', 'uint64 *', 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_rows_take = lib.func('fon_rows_take', 'void *', ['void *', 'int64', INOUT_ERR]);
+const ffi_fon_indexed_open = lib.func(
+    'fon_indexed_open', 'void *', ['uint8 *', 'int64', 'int32', 'uint8 *', 'int64', INOUT_ERR]
+);
+const ffi_fon_indexed_free = lib.func('fon_indexed_free', 'void', ['void *']);
+const ffi_fon_indexed_size = lib.func('fon_indexed_size', 'int64', ['void *']);
+const ffi_fon_indexed_get = lib.func('fon_indexed_get', 'void *', ['void *', 'uint64', INOUT_ERR]);
+const ffi_fon_indexed_select = lib.func('fon_indexed_select', 'void *', ['void *', 'void *', 'int32', INOUT_ERR]);
+const ffi_fon_indexed_execute = lib.func(
+    'fon_indexed_execute', 'int32', ['void *', 'uint8 *', 'int64', 'int32', INOUT_ERR]
+);
+const ffi_fon_indexed_range = lib.func(
+    'fon_indexed_range', 'int32', ['void *', 'uint64', OUT_U64, OUT_U64, INOUT_ERR]
+);
+const ffi_fon_indexed_lookup = lib.func(
+    'fon_indexed_lookup', 'int32', ['void *', 'uint8 *', 'int64', 'void *', 'uint64 *', 'int64', OUT_I64, INOUT_ERR]
+);
+const ffi_fon_indexed_detach = lib.func('fon_indexed_detach', 'int32', ['void *', INOUT_ERR]);
+const ffi_fon_indexed_rebind = lib.func(
+    'fon_indexed_rebind', 'int32', ['void *', 'uint8 *', 'int64', 'int32', INOUT_ERR]
+);
 
 // ==================== ERRORS ====================
 
@@ -519,6 +552,9 @@ function wrapOwnedDump(handle) {
 }
 
 function dumpStateOf(dump) {
+    if (!(dump instanceof FonDump)) {
+        throw new TypeError('expected a FonDump');
+    }
     const st = stateOf(dump);
     if (st.disposed) {
         throw new Error(FREED_DUMP_MESSAGE);
@@ -958,11 +994,11 @@ function readEntries(col) {
 
 // ==================== DUMP HELPERS ====================
 
-function readDumpIds(dump) {
-    const st = dumpStateOf(dump);
+/** @param {Function} read @returns {bigint[]} */
+function readIds(read) {
     const countOut = [0n];
     let err = makeError();
-    const rc = ffi_fon_dump_ids(st.handle, null, 0n, countOut, err);
+    const rc = read(null, 0n, countOut, err);
     ensureOk(rc, err);
     const count = Number(countOut[0]);
     if (count === 0) {
@@ -971,7 +1007,7 @@ function readDumpIds(dump) {
     return withAlloc('uint64', count, (memory) => {
         const actual = [0n];
         err = makeError();
-        const rc2 = ffi_fon_dump_ids(st.handle, memory, BigInt(count), actual, err);
+        const rc2 = read(memory, BigInt(count), actual, err);
         ensureOk(rc2, err);
         const filled = Number(actual[0]);
         if (filled === 0) {
@@ -980,6 +1016,13 @@ function readDumpIds(dump) {
         return Array.from(koffi.decode(memory, 'uint64', filled), (value) => BigInt(value));
     });
 }
+
+/** @param {FonDump} dump @returns {bigint[]} */
+function readDumpIds(dump) {
+    const st = dumpStateOf(dump);
+    return readIds(ffi_fon_dump_ids.bind(null, st.handle));
+}
+
 
 function putRecord(dump, id, mode, col) {
     const st = dumpStateOf(dump);
@@ -1645,6 +1688,33 @@ class FonDump {
         return this.entries();
     }
 
+    /** @param {string|FonSelect} query @param {number} [maxThreads] @returns {FonRow[]} */
+    select(query, maxThreads = 0) {
+        return runSelect(this, query, maxThreads, false);
+    }
+
+
+    /** @param {string|FonSelect} query @param {number} [maxThreads] @returns {Array<number|bigint>} */
+    selectIds(query, maxThreads = 0) {
+        return runSelect(this, query, maxThreads, true);
+    }
+
+
+    /** @param {string} sql @param {number} [maxThreads] @returns {number} Number of changed records. */
+    execute(sql, maxThreads = 0) {
+        const state = dumpStateOf(this);
+        const data = stringBytes(sql, 'sql');
+        const affected = [0n];
+        const err = makeError();
+        const rc = ffi_fon_dump_execute(state.handle, data, BigInt(data.length), toThreads(maxThreads), affected, err);
+        ensureOk(rc, err);
+        if (Number(affected[0]) > 0) {
+            state.version += 1;
+        }
+        return Number(affected[0]);
+    }
+
+
     /**
      * Serializes the whole dump to a multi-line FON string.
      * @param {number} [maxThreads=0] 0 uses all cores; a positive value caps the worker threads.
@@ -1706,6 +1776,317 @@ class FonDump {
     }
 }
 
+// ==================== QUERY PLANS AND INDEXED READS ====================
+
+/** @typedef {[number|bigint, FonCollection]} FonRow */
+/** @typedef {{handle: object, release: Function}} QueryState */
+/** @type {WeakMap<object, QueryState>} */
+const queryStates = new WeakMap();
+const queryRegistry = new FinalizationRegistry((state) => {
+    state.release(state.handle);
+});
+
+
+/** @param {object} owner @param {Function} release @returns {object} */
+function queryHandle(owner, release) {
+    const state = queryStates.get(owner);
+    if (!state) {
+        throw new Error('Query or indexed file has been freed');
+    }
+    if (state.release !== release) {
+        throw new TypeError('Incorrect native handle type');
+    }
+    return state.handle;
+}
+
+
+class QueryResource {
+    /** @param {object} handle @param {Function} release @param {Buffer} err */
+    constructor(handle, release, err) {
+        if (!handle) {
+            throw nativeError(err.readInt32LE(0), err);
+        }
+        const state = { handle, release };
+        queryStates.set(this, state);
+        queryRegistry.register(this, state, this);
+    }
+
+
+    /** @returns {boolean} */
+    get disposed() {
+        return !queryStates.has(this);
+    }
+
+
+    /** @returns {void} */
+    free() {
+        const state = queryStates.get(this);
+        if (state) {
+            queryStates.delete(this);
+            queryRegistry.unregister(this);
+            state.release(state.handle);
+        }
+    }
+
+
+    [disposeKey]() {
+        this.free();
+    }
+}
+
+
+class FonSelect extends QueryResource {
+    /** @param {string} sql */
+    constructor(sql) {
+        const data = stringBytes(sql, 'sql');
+        const err = makeError();
+        super(ffi_fon_select_parse(data, BigInt(data.length), err), ffi_fon_select_free, err);
+    }
+
+
+    /** @param {string} sql @returns {FonSelect} */
+    static parse(sql) {
+        return new FonSelect(sql);
+    }
+
+
+    /** @param {FonCollection} record @returns {boolean} Only the WHERE clause is evaluated. */
+    matches(record) {
+        if (!(record instanceof FonCollection)) {
+            throw new TypeError('expected a FonCollection');
+        }
+        const query = queryHandle(this, ffi_fon_select_free);
+        const collection = resolveHandle(record);
+        const matched = [0];
+        const err = makeError();
+        ensureOk(ffi_fon_select_matches(query, collection, matched, err), err);
+        return matched[0] !== 0;
+    }
+}
+
+
+/**
+ * @param {FonDump|FonIndexedFile} source
+ * @param {string|FonSelect} query
+ * @param {number} maxThreads
+ * @param {boolean} idsOnly
+ * @returns {FonRow[]|Array<number|bigint>}
+ */
+function runSelect(source, query, maxThreads, idsOnly) {
+    const indexed = source instanceof FonIndexedFile;
+    const sourceHandle = indexed ? queryHandle(source, ffi_fon_indexed_free) : dumpStateOf(source).handle;
+    const threads = toThreads(maxThreads);
+    const temporary = !(query instanceof FonSelect);
+    const plan = temporary ? new FonSelect(query) : query;
+    try {
+        const compiled = queryHandle(plan, ffi_fon_select_free);
+        const err = makeError();
+        const rows = indexed
+            ? ffi_fon_indexed_select(sourceHandle, compiled, threads, err)
+            : ffi_fon_dump_select(sourceHandle, compiled, threads, Number(idsOnly), err);
+        if (!rows) {
+            throw nativeError(err.readInt32LE(0), err);
+        }
+        try {
+            const ids = readIds(ffi_fon_rows_ids.bind(null, rows)).map(toSafeId);
+            if (idsOnly) {
+                return ids;
+            }
+            return ids.map((id, position) => {
+                const record = ffi_fon_rows_take(rows, BigInt(position), err);
+                if (!record) {
+                    throw nativeError(err.readInt32LE(0), err);
+                }
+                return [id, wrapOwnedCollection(record)];
+            });
+        } finally {
+            ffi_fon_rows_free(rows);
+        }
+    } finally {
+        if (temporary) {
+            plan.free();
+        }
+    }
+}
+
+
+/** @param {readonly string[]} fields @returns {Buffer} */
+function indexFields(fields) {
+    if (!Array.isArray(fields)) {
+        throw new TypeError('expected an array of index fields');
+    }
+    for (const field of fields) {
+        if (typeof field !== 'string' || !field || /[\r\n]/.test(field)) {
+            throw new TypeError('index fields must be nonempty strings without line breaks');
+        }
+    }
+    return stringBytes(fields.join('\n'), 'fields');
+}
+
+
+/** @param {FonCollection} probe @param {string|number|bigint|boolean} value */
+function setProbe(probe, value) {
+    if (typeof value === 'string') {
+        probe.addString('value', value);
+    } else if (typeof value === 'boolean') {
+        probe.addBool('value', value);
+    } else if (typeof value === 'bigint') {
+        if (value < 0n) {
+            probe.addLong('value', value);
+        } else {
+            probe.addULong('value', value);
+        }
+    } else if (typeof value === 'number') {
+        probe.addDouble('value', value);
+    } else {
+        throw new TypeError('lookup requires a string, number, bigint or boolean');
+    }
+}
+
+
+class FonIndexedFile extends QueryResource {
+    /** @param {string|Uint8Array} source @param {readonly string[]} [fields] */
+    constructor(source, fields = []) {
+        const path = typeof source === 'string';
+        const data = path ? stringBytes(source, 'path') : rawBytes(source);
+        const keys = indexFields(fields);
+        const err = makeError();
+        const handle = ffi_fon_indexed_open(data, BigInt(data.length), Number(path), keys, BigInt(keys.length), err);
+        super(handle, ffi_fon_indexed_free, err);
+    }
+
+
+    /** @param {string} path @param {readonly string[]} [fields] @returns {FonIndexedFile} */
+    static open(path, fields = []) {
+        if (typeof path !== 'string') {
+            throw new TypeError('expected a path');
+        }
+        return new FonIndexedFile(path, fields);
+    }
+
+
+    /** @param {Uint8Array} data @param {readonly string[]} [fields] @returns {FonIndexedFile} */
+    static fromBytes(data, fields = []) {
+        return new FonIndexedFile(rawBytes(data), fields);
+    }
+
+
+    /** @returns {number} */
+    get size() {
+        return Number(ffi_fon_indexed_size(queryHandle(this, ffi_fon_indexed_free)));
+    }
+
+
+    /** @param {number|bigint} id @returns {FonCollection|null} */
+    get(id) {
+        const handle = queryHandle(this, ffi_fon_indexed_free);
+        const err = makeError();
+        const record = ffi_fon_indexed_get(handle, toUint64(id), err);
+        if (!record) {
+            const code = err.readInt32LE(0);
+            if (code === FON_ERROR_NOT_FOUND) {
+                return null;
+            }
+            throw nativeError(code, err);
+        }
+        return wrapOwnedCollection(record);
+    }
+
+
+    /** @param {number|bigint} id @returns {[number|bigint, number|bigint]|null} */
+    byteRange(id) {
+        const handle = queryHandle(this, ffi_fon_indexed_free);
+        const start = [0n];
+        const end = [0n];
+        const err = makeError();
+        const rc = ffi_fon_indexed_range(handle, toUint64(id), start, end, err);
+        if (rc === FON_ERROR_NOT_FOUND) {
+            return null;
+        }
+        ensureOk(rc, err);
+        return [toSafeId(BigInt(start[0])), toSafeId(BigInt(end[0]))];
+    }
+
+
+    /**
+     * @param {string} field
+     * @param {string|boolean|number|bigint} value
+     * @returns {Array<number|bigint>|null} null when no index is available.
+     */
+    lookup(field, value) {
+        const handle = queryHandle(this, ffi_fon_indexed_free);
+        const key = stringBytes(field, 'field');
+        const probe = new FonCollection();
+        try {
+            setProbe(probe, value);
+            const read = ffi_fon_indexed_lookup.bind(null, handle, key, BigInt(key.length), resolveHandle(probe));
+            return readIds(read).map(toSafeId);
+        } catch (error) {
+            if (error instanceof FonError && error.code === 'NOT_FOUND') {
+                return null;
+            }
+            throw error;
+        } finally {
+            probe.free();
+        }
+    }
+
+
+    /** @param {string|FonSelect} query @param {number} [maxThreads] @returns {FonRow[]} */
+    select(query, maxThreads = 0) {
+        return runSelect(this, query, maxThreads, false);
+    }
+
+
+    /** @param {string} field */
+    createIndex(field) {
+        this.#index(indexFields([field]), true);
+    }
+
+
+    /** @param {string} sql */
+    execute(sql) {
+        this.#index(stringBytes(sql, 'sql'), false);
+    }
+
+
+    /** @returns {void} */
+    detach() {
+        const handle = queryHandle(this, ffi_fon_indexed_free);
+        const err = makeError();
+        ensureOk(ffi_fon_indexed_detach(handle, err), err);
+    }
+
+
+    /** @param {string} path */
+    rebindFile(path) {
+        this.#rebind(stringBytes(path, 'path'), true);
+    }
+
+
+    /** @param {Uint8Array} data */
+    rebindBytes(data) {
+        this.#rebind(rawBytes(data), false);
+    }
+
+
+    /** @param {Buffer} data @param {boolean} field */
+    #index(data, field) {
+        const handle = queryHandle(this, ffi_fon_indexed_free);
+        const err = makeError();
+        ensureOk(ffi_fon_indexed_execute(handle, data, BigInt(data.length), Number(field), err), err);
+    }
+
+
+    /** @param {Uint8Array} data @param {boolean} path */
+    #rebind(data, path) {
+        const handle = queryHandle(this, ffi_fon_indexed_free);
+        const err = makeError();
+        ensureOk(ffi_fon_indexed_rebind(handle, data, BigInt(data.length), Number(path), err), err);
+    }
+}
+
+
 // ==================== MODULE FUNCTIONS ====================
 
 /**
@@ -1742,4 +2123,7 @@ function deserializeDumpFromFile(filePath, maxThreads = 0) {
     return FonDump.deserializeFromFile(filePath, maxThreads);
 }
 
-export { FonCollection, FonDump, FonError, nativeVersion, setRawUnpack, setMaxDepth, deserializeDumpFromFile };
+export {
+    FonCollection, FonDump, FonError, FonIndexedFile, FonSelect,
+    nativeVersion, setRawUnpack, setMaxDepth, deserializeDumpFromFile
+};
