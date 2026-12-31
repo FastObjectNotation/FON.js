@@ -139,7 +139,7 @@ Other members:
 
 | Name                                             | Description |
 |--------------------------------------------------|-------------|
-| `nativeVersion()`                                | Version of the native library, e.g. `"0.6.0"`. |
+| `nativeVersion()`                                | Version of the native library, e.g. `"0.7.0"`. |
 | `setRawUnpack(value)`                            | Decodes raw blobs while parsing. Process-wide; off by default. |
 | `setMaxDepth(depth)`                             | Maximum nesting depth while parsing. Process-wide; default 64, minimum 1, at most 128. |
 | `deserializeDumpFromFile(path, maxThreads)`      | Same as `FonDump.deserializeFromFile`. |

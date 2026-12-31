@@ -5,7 +5,7 @@
 ```js
 import { FonCollection, nativeVersion } from 'fastobjectnotation';
 
-console.log(nativeVersion()); // e.g. "0.6.0"
+console.log(nativeVersion()); // e.g. "0.7.0"
 
 const col = new FonCollection();
 col.addInt('id', 42)

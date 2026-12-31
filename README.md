@@ -49,7 +49,7 @@ can use multiple threads on cross-origin isolated pages.
 
 ## Documentation
 
-- [Browser files, WebAssembly and workers](guide/browser.md)
+- [Browser files, WebAssembly and workers](https://github.com/FastObjectNotation/FON.js/blob/master/guide/browser.md)
 - [Reading, writing and editing records](https://github.com/FastObjectNotation/FON.js/blob/master/guide/records.md)
 - [Queries and indexed reads](https://github.com/FastObjectNotation/FON.js/blob/master/guide/queries.md)
 - [Format, API and build instructions](https://github.com/FastObjectNotation/FON.js/blob/master/guide/reference.md)
