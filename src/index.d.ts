@@ -158,7 +158,7 @@ export class FonCollection {
     getDouble(key: string): number;
     getBool(key: string): boolean;
     getString(key: string): string;
-    /** Returns the stored bytes (a Node.js Buffer, which is a Uint8Array). */
+    /** Returns a Uint8Array in browsers and a Buffer in Node.js. */
     getRaw(key: string): Uint8Array;
 
     getByteArray(key: string): number[];
@@ -282,13 +282,16 @@ export class FonDump {
      */
     serialize(maxThreads?: number): string;
 
-    /** Writes the dump to a file. */
+    /** Node.js only. Writes the dump to a file. */
     serializeToFile(filePath: string, maxThreads?: number): void;
 
     /** Parses a multi-line FON string into a new owned dump. */
     static deserialize(text: string, maxThreads?: number): FonDump;
 
-    /** Reads a dump from a file into a new owned dump. */
+    /** Parse UTF-8 bytes without decoding them to a JavaScript string. */
+    static fromBytes(data: Uint8Array, maxThreads?: number): FonDump;
+
+    /** Node.js only. Reads a dump from a file into a new owned dump. */
     static deserializeFromFile(filePath: string, maxThreads?: number): FonDump;
 }
 
@@ -315,6 +318,7 @@ export class FonIndexedFile {
     readonly size: number;
 
     constructor(source: string | Uint8Array, fields?: readonly string[]);
+    /** Node.js only. Use fromBytes or FonWorker.open in a browser. */
     static open(path: string, fields?: readonly string[]): FonIndexedFile;
     static fromBytes(data: Uint8Array, fields?: readonly string[]): FonIndexedFile;
     /** The caller owns the returned record. */

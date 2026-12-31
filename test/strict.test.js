@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FonCollection, FonDump, FonError } from '../src/index.js';
+import { FonCollection, FonDump, FonError } from 'fastobjectnotation';
 
 const PARSE_FAILED = 'PARSE_FAILED';
 

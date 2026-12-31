@@ -226,6 +226,11 @@ pub extern "C" fn fon_rows_take(rows: *mut c_void, position: i64, error: *mut Fo
 
 
 unsafe fn source_arg(data: *const u8, len: i64, is_path: i32) -> Result<(Source, u64), Failure> {
+    #[cfg(target_arch = "wasm32")]
+    if is_path == 2 {
+        let length: u64 = u64::try_from(len).map_err(|_| invalid("invalid Blob length"))?;
+        return Ok((Box::new(crate::wasm::BlobReader::new(data as usize, length)), length));
+    }
     if is_path == 0 {
         let bytes: &[u8] = slice_arg(data, len)?;
         return Ok((Box::new(Cursor::new(bytes.to_vec())), bytes.len() as u64));

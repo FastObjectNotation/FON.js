@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FonCollection, FonDump, FonError, FonIndexedFile, FonSelect, setRawUnpack } from '../src/index.js';
+import { FonCollection, FonDump, FonError, FonIndexedFile, FonSelect, setRawUnpack } from 'fastobjectnotation';
 
 
 const drawing = 'canvasId=i:37,x=i:10,y=i:5,meta=o:{z=i:1},layer=s:"ink"\r\n'
@@ -69,7 +69,7 @@ test('SELECT preserves 64-bit ids and rejects invalid statements and freed plans
 });
 
 
-test('read-only file, retained index and reusable compiled SELECT', () => {
+test('read-only file, retained index and reusable compiled SELECT', { skip: process.execArgv.includes('--conditions=browser') }, () => {
     const folder = mkdtempSync(join(tmpdir(), 'fon-index-'));
     const path = join(folder, 'canvas.fon');
     const data = Buffer.from(drawing);

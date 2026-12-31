@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FonCollection, FonDump } from '../src/index.js';
+import { FonCollection, FonDump } from 'fastobjectnotation';
 
 function roundtripValue(value) {
     const col = new FonCollection();

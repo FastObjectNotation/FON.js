@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { FonCollection, FonDump, FonError, deserializeDumpFromFile } from '../src/index.js';
+import { FonCollection, FonDump, FonError, deserializeDumpFromFile } from 'fastobjectnotation';
 
 function buildDump(count) {
     const dump = new FonDump();
@@ -38,7 +38,7 @@ test('maxThreads 1 and 2 serialize identically to 0', () => {
     restored2.free();
 });
 
-test('serializeToFile with maxThreads 1 and 2 writes the same content as 0', () => {
+test('serializeToFile with maxThreads 1 and 2 writes the same content as 0', { skip: process.execArgv.includes('--conditions=browser') }, () => {
     const dump = buildDump(500);
     const files = [0, 1, 2].map((threads) => {
         const file = path.join(os.tmpdir(), `fon_threads_${threads}_${randomUUID()}.fon`);
@@ -62,7 +62,7 @@ test('serializeToFile with maxThreads 1 and 2 writes the same content as 0', () 
     }
 });
 
-test('deserializing a missing file throws FILE_NOT_FOUND', () => {
+test('deserializing a missing file throws FILE_NOT_FOUND', { skip: process.execArgv.includes('--conditions=browser') }, () => {
     const missing = path.join(os.tmpdir(), `fon_missing_${randomUUID()}.fon`);
     assert.throws(
         () => deserializeDumpFromFile(missing),

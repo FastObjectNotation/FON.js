@@ -1,6 +1,6 @@
 'use strict';
 
-// FON (Fast Object Notation) for JavaScript, backed by a native library.
+// FON (Fast Object Notation) for JavaScript, backed by Rust through a native library or WASM.
 //
 // Object model:
 //   - Owned collection: created by the constructor, clone() or FonCollection.deserialize().
@@ -20,10 +20,8 @@
 // FonDump.add/set/replace must be an owned, live root collection. On success the collection object
 // is transferred and becomes unusable; on failure the caller keeps ownership and it stays usable.
 
-import koffi from 'koffi';
-import { fileURLToPath } from 'url';
-import path from 'path';
-import fs from 'fs';
+import { lib, ffi, bytes as byteBuffer, decodeText, hasFileSystem } from '#fon-runtime';
+
 
 // ==================== CONSTANTS ====================
 
@@ -75,68 +73,23 @@ const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const kState = Symbol('fon.state');
 const disposeKey = Symbol.dispose ?? Symbol.for('nodejs.dispose');
 
-// ==================== LIBRARY LOADING ====================
-
-// Libraries shipped in the npm package, named by the release workflow. A library built in
-// native/target/release takes precedence.
-const PREBUILT_LIBS = {
-    'win32-x64': 'fon_native-windows-x64.dll',
-    'linux-x64': 'libfon_native-linux-x64.so',
-    'darwin-arm64': 'libfon_native-macos-arm64.dylib',
-};
-
-function resolveLibPath() {
-    const currentDir = path.dirname(fileURLToPath(import.meta.url));
-    const repoRoot = path.resolve(currentDir, '..');
-    const prebuilt = PREBUILT_LIBS[`${process.platform}-${process.arch}`];
-    const candidates = [
-        path.join(repoRoot, 'native', 'target', 'release', 'fon_native.dll'),
-        path.join(repoRoot, 'native', 'target', 'release', 'libfon_native.so'),
-        path.join(repoRoot, 'native', 'target', 'release', 'libfon_native.dylib'),
-        ...(prebuilt ? [path.join(repoRoot, 'prebuilds', prebuilt)] : []),
-    ];
-    for (const candidate of candidates) {
-        if (fs.existsSync(candidate)) {
-            return candidate;
-        }
-    }
-    const platform = `${process.platform}-${process.arch}`;
-    const reason = prebuilt
-        ? `The fon_native library for ${platform} is missing.`
-        : `No fon_native library is shipped for ${platform} (shipped: ${Object.keys(PREBUILT_LIBS).join(', ')}).`;
-    throw new Error(
-        `${reason} Build it from a clone of the repository:\n  cargo build --release --manifest-path native/Cargo.toml\n\nSearched:\n${candidates.join('\n')}`
-    );
-}
-
-function loadLibrary() {
-    const libPath = resolveLibPath();
-    try {
-        return koffi.load(libPath);
-    } catch (cause) {
-        throw new Error(`Failed to load ${libPath} on ${process.platform}-${process.arch}: ${cause.message}`, { cause });
-    }
-}
-
-const lib = loadLibrary();
-
 // ==================== FFI TYPES ====================
 
 // FonError { int32 code; char message[256]; } is 260 bytes: int32 code at offset 0, then the
 // NUL-terminated UTF-8 message. It is passed as a plain pointer to a reusable Buffer, because
 // marshalling a 256-element JS array on every call dominated the cost of small reads.
 const FON_ERROR_SIZE = 260;
-const INOUT_ERR = 'void *';
+const INOUT_ERR = ffi.output('void *');
 
-// Scalar out-parameters: pass a single-element array, koffi writes the value back into it.
-const OUT_U8 = koffi.out(koffi.pointer('uint8'));
-const OUT_I16 = koffi.out(koffi.pointer('int16'));
-const OUT_I32 = koffi.out(koffi.pointer('int32'));
-const OUT_U32 = koffi.out(koffi.pointer('uint32'));
-const OUT_I64 = koffi.out(koffi.pointer('int64'));
-const OUT_U64 = koffi.out(koffi.pointer('uint64'));
-const OUT_F32 = koffi.out(koffi.pointer('float'));
-const OUT_F64 = koffi.out(koffi.pointer('double'));
+// Scalar out-parameters: pass a single-element array, the runtime writes the value back into it.
+const OUT_U8 = ffi.out('uint8');
+const OUT_I16 = ffi.out('int16');
+const OUT_I32 = ffi.out('int32');
+const OUT_U32 = ffi.out('uint32');
+const OUT_I64 = ffi.out('int64');
+const OUT_U64 = ffi.out('uint64');
+const OUT_F32 = ffi.out('float');
+const OUT_F64 = ffi.out('double');
 
 // ==================== FFI FUNCTION PROTOTYPES ====================
 
@@ -154,9 +107,9 @@ const ffi_fon_collection_clone = lib.func('fon_collection_clone', 'void *', ['vo
 const ffi_fon_collection_kind_of = lib.func('fon_collection_kind_of', 'int32', ['void *', 'uint8 *', 'int64']);
 const ffi_fon_collection_keys = lib.func('fon_collection_keys', 'int32', [
     'void *',
-    'int64 *', 'int64',
-    'uint8 *', 'int64',
-    'int32 *',
+    ffi.output('int64 *'), 'int64',
+    ffi.output('uint8 *'), 'int64',
+    ffi.output('int32 *'),
     OUT_I64, OUT_I64,
     INOUT_ERR,
 ]);
@@ -213,22 +166,22 @@ const ffi_fon_collection_get_double = lib.func('fon_collection_get_double', 'int
 const ffi_fon_collection_get_bool = lib.func('fon_collection_get_bool', 'int32', ['void *', 'uint8 *', 'int64', OUT_I32, INOUT_ERR]);
 
 // Collection: get (string, raw, arrays); size-query pattern
-const ffi_fon_collection_get_string = lib.func('fon_collection_get_string', 'int32', ['void *', 'uint8 *', 'int64', 'uint8 *', 'int64', OUT_I64, INOUT_ERR]);
-const ffi_fon_collection_get_raw = lib.func('fon_collection_get_raw', 'int32', ['void *', 'uint8 *', 'int64', 'uint8 *', 'int64', OUT_I64, INOUT_ERR]);
-const ffi_fon_collection_get_byte_array = lib.func('fon_collection_get_byte_array', 'int32', ['void *', 'uint8 *', 'int64', 'uint8 *', 'int64', OUT_I64, INOUT_ERR]);
-const ffi_fon_collection_get_short_array = lib.func('fon_collection_get_short_array', 'int32', ['void *', 'uint8 *', 'int64', 'int16 *', 'int64', OUT_I64, INOUT_ERR]);
-const ffi_fon_collection_get_int_array = lib.func('fon_collection_get_int_array', 'int32', ['void *', 'uint8 *', 'int64', 'int32 *', 'int64', OUT_I64, INOUT_ERR]);
-const ffi_fon_collection_get_uint_array = lib.func('fon_collection_get_uint_array', 'int32', ['void *', 'uint8 *', 'int64', 'uint32 *', 'int64', OUT_I64, INOUT_ERR]);
-const ffi_fon_collection_get_long_array = lib.func('fon_collection_get_long_array', 'int32', ['void *', 'uint8 *', 'int64', 'int64 *', 'int64', OUT_I64, INOUT_ERR]);
-const ffi_fon_collection_get_ulong_array = lib.func('fon_collection_get_ulong_array', 'int32', ['void *', 'uint8 *', 'int64', 'uint64 *', 'int64', OUT_I64, INOUT_ERR]);
-const ffi_fon_collection_get_float_array = lib.func('fon_collection_get_float_array', 'int32', ['void *', 'uint8 *', 'int64', 'float *', 'int64', OUT_I64, INOUT_ERR]);
-const ffi_fon_collection_get_double_array = lib.func('fon_collection_get_double_array', 'int32', ['void *', 'uint8 *', 'int64', 'double *', 'int64', OUT_I64, INOUT_ERR]);
-const ffi_fon_collection_get_bool_array = lib.func('fon_collection_get_bool_array', 'int32', ['void *', 'uint8 *', 'int64', 'uint8 *', 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_string = lib.func('fon_collection_get_string', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('uint8 *'), 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_raw = lib.func('fon_collection_get_raw', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('uint8 *'), 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_byte_array = lib.func('fon_collection_get_byte_array', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('uint8 *'), 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_short_array = lib.func('fon_collection_get_short_array', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('int16 *'), 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_int_array = lib.func('fon_collection_get_int_array', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('int32 *'), 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_uint_array = lib.func('fon_collection_get_uint_array', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('uint32 *'), 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_long_array = lib.func('fon_collection_get_long_array', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('int64 *'), 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_ulong_array = lib.func('fon_collection_get_ulong_array', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('uint64 *'), 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_float_array = lib.func('fon_collection_get_float_array', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('float *'), 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_double_array = lib.func('fon_collection_get_double_array', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('double *'), 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_collection_get_bool_array = lib.func('fon_collection_get_bool_array', 'int32', ['void *', 'uint8 *', 'int64', ffi.output('uint8 *'), 'int64', OUT_I64, INOUT_ERR]);
 const ffi_fon_collection_get_string_array = lib.func('fon_collection_get_string_array', 'int32', [
     'void *',
     'uint8 *', 'int64',
-    'int64 *', 'int64',
-    'uint8 *', 'int64',
+    ffi.output('int64 *'), 'int64',
+    ffi.output('uint8 *'), 'int64',
     OUT_I64, OUT_I64,
     INOUT_ERR,
 ]);
@@ -238,7 +191,7 @@ const ffi_fon_collection_get_collection = lib.func('fon_collection_get_collectio
 const ffi_fon_collection_get_collection_array = lib.func('fon_collection_get_collection_array', 'int32', [
     'void *',
     'uint8 *', 'int64',
-    'void **', 'int64',
+    ffi.output('void **'), 'int64',
     OUT_I64,
     INOUT_ERR,
 ]);
@@ -247,19 +200,19 @@ const ffi_fon_collection_get_collection_array = lib.func('fon_collection_get_col
 const ffi_fon_dump_create = lib.func('fon_dump_create', 'void *', []);
 const ffi_fon_dump_free = lib.func('fon_dump_free', 'void', ['void *']);
 const ffi_fon_dump_size = lib.func('fon_dump_size', 'int64', ['void *']);
-const ffi_fon_dump_ids = lib.func('fon_dump_ids', 'int32', ['void *', 'uint64 *', 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_dump_ids = lib.func('fon_dump_ids', 'int32', ['void *', ffi.output('uint64 *'), 'int64', OUT_I64, INOUT_ERR]);
 const ffi_fon_dump_get = lib.func('fon_dump_get', 'void *', ['void *', 'uint64']);
 const ffi_fon_dump_put = lib.func('fon_dump_put', 'int32', ['void *', 'uint64', 'void *', 'int32', INOUT_ERR]);
 const ffi_fon_dump_remove = lib.func('fon_dump_remove', 'int32', ['void *', 'uint64']);
 const ffi_fon_dump_remove_many = lib.func('fon_dump_remove_many', 'int64', ['void *', 'uint64 *', 'int64']);
 // The generation outputs are plain 4-byte Buffers: they are read on every view access, and
 // koffi out-pointers cost several microseconds per call.
-const ffi_fon_dump_gens = lib.func('fon_dump_gens', 'int32', ['void *', 'uint64', 'void *', 'void *']);
+const ffi_fon_dump_gens = lib.func('fon_dump_gens', 'int32', ['void *', 'uint64', ffi.output('void *'), ffi.output('void *')]);
 const ffi_fon_dump_touch = lib.func('fon_dump_touch', 'int32', ['void *', 'uint64']);
 
 // Serialize / deserialize
-const ffi_fon_serialize_dump = lib.func('fon_serialize_dump', 'int32', ['void *', 'int32', koffi.out(koffi.pointer('uint8 *')), OUT_I64, INOUT_ERR]);
-const ffi_fon_serialize_collection = lib.func('fon_serialize_collection', 'int32', ['void *', koffi.out(koffi.pointer('uint8 *')), OUT_I64, INOUT_ERR]);
+const ffi_fon_serialize_dump = lib.func('fon_serialize_dump', 'int32', ['void *', 'int32', ffi.out('uint8 *'), OUT_I64, INOUT_ERR]);
+const ffi_fon_serialize_collection = lib.func('fon_serialize_collection', 'int32', ['void *', ffi.out('uint8 *'), OUT_I64, INOUT_ERR]);
 const ffi_fon_serialize_to_file = lib.func('fon_serialize_to_file', 'int32', ['void *', 'uint8 *', 'int64', 'int32', INOUT_ERR]);
 const ffi_fon_deserialize_dump = lib.func('fon_deserialize_dump', 'void *', ['uint8 *', 'int64', 'int32', INOUT_ERR]);
 const ffi_fon_deserialize_collection = lib.func('fon_deserialize_collection', 'void *', ['uint8 *', 'int64', INOUT_ERR]);
@@ -274,7 +227,7 @@ const ffi_fon_dump_execute = lib.func(
 );
 const ffi_fon_rows_free = lib.func('fon_rows_free', 'void', ['void *']);
 const ffi_fon_rows_size = lib.func('fon_rows_size', 'int64', ['void *']);
-const ffi_fon_rows_ids = lib.func('fon_rows_ids', 'int32', ['void *', 'uint64 *', 'int64', OUT_I64, INOUT_ERR]);
+const ffi_fon_rows_ids = lib.func('fon_rows_ids', 'int32', ['void *', ffi.output('uint64 *'), 'int64', OUT_I64, INOUT_ERR]);
 const ffi_fon_rows_take = lib.func('fon_rows_take', 'void *', ['void *', 'int64', INOUT_ERR]);
 const ffi_fon_indexed_open = lib.func(
     'fon_indexed_open', 'void *', ['uint8 *', 'int64', 'int32', 'uint8 *', 'int64', INOUT_ERR]
@@ -290,7 +243,7 @@ const ffi_fon_indexed_range = lib.func(
     'fon_indexed_range', 'int32', ['void *', 'uint64', OUT_U64, OUT_U64, INOUT_ERR]
 );
 const ffi_fon_indexed_lookup = lib.func(
-    'fon_indexed_lookup', 'int32', ['void *', 'uint8 *', 'int64', 'void *', 'uint64 *', 'int64', OUT_I64, INOUT_ERR]
+    'fon_indexed_lookup', 'int32', ['void *', 'uint8 *', 'int64', 'void *', ffi.output('uint64 *'), 'int64', OUT_I64, INOUT_ERR]
 );
 const ffi_fon_indexed_detach = lib.func('fon_indexed_detach', 'int32', ['void *', INOUT_ERR]);
 const ffi_fon_indexed_rebind = lib.func(
@@ -316,13 +269,28 @@ class FonError extends Error {
     }
 }
 
+/** @param {Uint8Array} buffer @returns {number} */
+function readCode(buffer) {
+    return new DataView(buffer.buffer, buffer.byteOffset, 4).getUint32(0, true);
+}
+
+
+/** @param {string} path @returns {Uint8Array} */
+function pathBytes(path) {
+    if (!hasFileSystem) {
+        throw new FonError('INVALID_ARGUMENT', 'Filesystem paths require Node.js. Pass bytes or use a worker with a File.');
+    }
+    return stringBytes(path, 'path');
+}
+
+
 function decodeErrorMessage(err) {
     const end = err.indexOf(0, 4);
-    return err.toString('utf8', 4, end === -1 ? FON_ERROR_SIZE : end);
+    return decodeText(err, 4, end === -1 ? FON_ERROR_SIZE : end);
 }
 
 // One shared error buffer: every call reads its own error immediately after the native call.
-const sharedError = Buffer.alloc(FON_ERROR_SIZE);
+const sharedError = byteBuffer.alloc(FON_ERROR_SIZE);
 
 function makeError() {
     sharedError.fill(0);
@@ -351,17 +319,17 @@ function ensureOk(rc, err) {
 /**
  * @param {*} value
  * @param {string} label
- * @returns {Buffer} UTF-8 bytes of the string (embedded U+0000 is kept).
+ * @returns {Uint8Array} UTF-8 bytes of the string (embedded U+0000 is kept).
  */
 function stringBytes(value, label) {
     if (typeof value !== 'string') {
         throw new TypeError(`${label} must be a string`);
     }
-    // A lone surrogate has no UTF-8 form; Buffer.from would store U+FFFD in its place.
+    // A lone surrogate has no UTF-8 form; byteBuffer.from would store U+FFFD in its place.
     if (!value.isWellFormed()) {
         throw new TypeError(`${label} contains a lone surrogate and cannot be written as UTF-8`);
     }
-    return Buffer.from(value, 'utf8');
+    return byteBuffer.from(value, 'utf8');
 }
 
 function checkedInt(value, min, max, label) {
@@ -462,24 +430,25 @@ function toSafeId(id) {
 // ==================== NATIVE MEMORY HELPERS ====================
 
 // Runs fn with a stable native buffer of `count` elements of `type`, freed afterwards.
-// Used for 64-bit element arrays, which koffi transfers through decode() rather than typed arrays.
+// Used for 64-bit element arrays, which the runtime transfers through decode() rather than typed arrays.
 function withAlloc(type, count, fn) {
-    const memory = koffi.alloc(type, count);
+    const memory = ffi.alloc(type, count);
     try {
         return fn(memory);
     } finally {
-        koffi.free(memory);
+        ffi.free(memory);
     }
 }
 
-// Copies a library-owned byte buffer into JS and releases it.
-function takeNativeBytes(ptr, len) {
+// Decode while the native allocation is live to avoid copying a second full output buffer.
+/** @param {object|number|null} ptr @param {bigint|number} len @returns {string} */
+function takeNativeText(ptr, len) {
     const size = Number(len);
     if (!ptr) {
-        return Buffer.alloc(0);
+        return '';
     }
     try {
-        return size === 0 ? Buffer.alloc(0) : Buffer.from(koffi.decode(ptr, 'uint8', size));
+        return size === 0 ? '' : decodeText(ffi.decode(ptr, 'uint8', size));
     } finally {
         ffi_fon_buffer_free(ptr, BigInt(size));
     }
@@ -490,7 +459,7 @@ function splitStrings(bytes, lengths) {
     let offset = 0;
     for (let i = 0; i < lengths.length; i++) {
         const length = Number(lengths[i]);
-        items[i] = bytes.toString('utf8', offset, offset + length);
+        items[i] = decodeText(bytes, offset, offset + length);
         offset += length;
     }
     return items;
@@ -578,12 +547,12 @@ function staleError() {
  * @returns {{recordGen: number, treeGen: number}|null} null when the id is absent.
  */
 function readGens(dumpHandle, id) {
-    const recordGen = Buffer.alloc(4);
-    const treeGen = Buffer.alloc(4);
+    const recordGen = byteBuffer.alloc(4);
+    const treeGen = byteBuffer.alloc(4);
     if (ffi_fon_dump_gens(dumpHandle, id, recordGen, treeGen) !== 1) {
         return null;
     }
-    return { recordGen: recordGen.readUInt32LE(0), treeGen: treeGen.readUInt32LE(0) };
+    return { recordGen: readCode(recordGen), treeGen: readCode(treeGen) };
 }
 
 function revalidateView(st, rootState) {
@@ -799,7 +768,7 @@ function putStringArray(col, key, mode, values) {
     assertArrayLike(values, 'values');
     const encoded = Array.from(values, (value) => stringBytes(value, 'string array item'));
     const lengths = encoded.map((bytes) => BigInt(bytes.length));
-    const bytes = Buffer.concat(encoded);
+    const bytes = byteBuffer.concat(encoded);
     const handle = resolveHandle(col);
     const keyBuf = stringBytes(key, 'key');
     const err = makeError();
@@ -860,9 +829,9 @@ function getBytes(col, key, ffiFn) {
     const keyBuf = stringBytes(key, 'key');
     const size = queryLength(ffiFn, handle, keyBuf);
     if (size === 0) {
-        return Buffer.alloc(0);
+        return byteBuffer.alloc(0);
     }
-    const buffer = Buffer.alloc(size);
+    const buffer = byteBuffer.alloc(size);
     const actual = [0n];
     const err = makeError();
     const rc = ffiFn(handle, keyBuf, BigInt(keyBuf.length), buffer, BigInt(size), actual, err);
@@ -901,7 +870,7 @@ function getWideArray(col, key, ffiFn, typeName) {
         if (filled === 0) {
             return [];
         }
-        return Array.from(koffi.decode(memory, typeName, filled), (value) => BigInt(value));
+        return Array.from(ffi.decode(memory, typeName, filled), (value) => BigInt(value));
     });
 }
 
@@ -920,13 +889,13 @@ function getStringArray(col, key) {
     }
     const total = Number(totalOut[0]);
     return withAlloc('int64', count, (lengths) => {
-        const bytes = Buffer.alloc(total);
+        const bytes = byteBuffer.alloc(total);
         const countOut2 = [0n];
         const totalOut2 = [0n];
         err = makeError();
         const rc2 = ffi_fon_collection_get_string_array(handle, keyBuf, klen, lengths, BigInt(count), bytes, BigInt(total), countOut2, totalOut2, err);
         ensureOk(rc2, err);
-        return splitStrings(bytes, koffi.decode(lengths, 'int64', count));
+        return splitStrings(bytes, ffi.decode(lengths, 'int64', count));
     });
 }
 
@@ -947,7 +916,7 @@ function getCollectionArray(col, key) {
         if (filled === 0) {
             return [];
         }
-        return koffi.decode(memory, 'void *', filled).map((ptr) => {
+        return ffi.decode(memory, 'void *', filled).map((ptr) => {
             if (!ptr) {
                 throw new Error('fon_collection_get_collection_array returned a null element');
             }
@@ -970,20 +939,20 @@ function readEntries(col) {
     }
     const total = Number(totalOut[0]);
     return withAlloc('int64', count, (lengths) => {
-        const bytes = Buffer.alloc(total);
+        const bytes = byteBuffer.alloc(total);
         const kinds = new Int32Array(count);
         const countOut2 = [0n];
         const totalOut2 = [0n];
         err = makeError();
         const rc2 = ffi_fon_collection_keys(handle, lengths, BigInt(count), bytes, BigInt(total), kinds, countOut2, totalOut2, err);
         ensureOk(rc2, err);
-        const keyLengths = koffi.decode(lengths, 'int64', count);
+        const keyLengths = ffi.decode(lengths, 'int64', count);
         const entries = new Array(count);
         let offset = 0;
         for (let i = 0; i < count; i++) {
             const length = Number(keyLengths[i]);
             entries[i] = {
-                key: bytes.toString('utf8', offset, offset + length),
+                key: decodeText(bytes, offset, offset + length),
                 kind: decodeKind(kinds[i]),
             };
             offset += length;
@@ -1013,7 +982,7 @@ function readIds(read) {
         if (filled === 0) {
             return [];
         }
-        return Array.from(koffi.decode(memory, 'uint64', filled), (value) => BigInt(value));
+        return Array.from(ffi.decode(memory, 'uint64', filled), (value) => BigInt(value));
     });
 }
 
@@ -1339,10 +1308,10 @@ class FonCollection {
     }
 
     getString(key) {
-        return getBytes(this, key, ffi_fon_collection_get_string).toString('utf8');
+        return decodeText(getBytes(this, key, ffi_fon_collection_get_string));
     }
 
-    /** @returns {Buffer} */
+    /** @returns {Uint8Array} */
     getRaw(key) {
         return getBytes(this, key, ffi_fon_collection_get_raw);
     }
@@ -1404,7 +1373,7 @@ class FonCollection {
         const err = makeError();
         const child = ffi_fon_collection_get_collection(handle, keyBuf, BigInt(keyBuf.length), err);
         if (!child) {
-            throw nativeError(err.readInt32LE(0), err);
+            throw nativeError(readCode(err), err);
         }
         return openNestedView(this, child);
     }
@@ -1480,7 +1449,7 @@ class FonCollection {
         const err = makeError();
         const copy = ffi_fon_collection_clone(handle, err);
         if (!copy) {
-            throw nativeError(err.readInt32LE(0), err);
+            throw nativeError(readCode(err), err);
         }
         return wrapOwnedCollection(copy);
     }
@@ -1493,7 +1462,7 @@ class FonCollection {
         const err = makeError();
         const rc = ffi_fon_serialize_collection(handle, out, outLen, err);
         ensureOk(rc, err);
-        return takeNativeBytes(out[0], outLen[0]).toString('utf8');
+        return takeNativeText(out[0], outLen[0]);
     }
 
     /**
@@ -1506,7 +1475,7 @@ class FonCollection {
         const err = makeError();
         const handle = ffi_fon_deserialize_collection(bytes, BigInt(bytes.length), err);
         if (!handle) {
-            throw nativeError(err.readInt32LE(0), err);
+            throw nativeError(readCode(err), err);
         }
         return wrapOwnedCollection(handle);
     }
@@ -1727,7 +1696,7 @@ class FonDump {
         const err = makeError();
         const rc = ffi_fon_serialize_dump(st.handle, toThreads(maxThreads), out, outLen, err);
         ensureOk(rc, err);
-        return takeNativeBytes(out[0], outLen[0]).toString('utf8');
+        return takeNativeText(out[0], outLen[0]);
     }
 
     /**
@@ -1737,7 +1706,7 @@ class FonDump {
      */
     serializeToFile(filePath, maxThreads = 0) {
         const st = dumpStateOf(this);
-        const pathBuf = stringBytes(filePath, 'filePath');
+        const pathBuf = pathBytes(filePath);
         const err = makeError();
         const rc = ffi_fon_serialize_to_file(st.handle, pathBuf, BigInt(pathBuf.length), toThreads(maxThreads), err);
         ensureOk(rc, err);
@@ -1750,11 +1719,17 @@ class FonDump {
      * @returns {FonDump}
      */
     static deserialize(text, maxThreads = 0) {
-        const bytes = stringBytes(text, 'text');
+        return FonDump.fromBytes(stringBytes(text, 'text'), maxThreads);
+    }
+
+
+    /** @param {Uint8Array} data @param {number} [maxThreads] @returns {FonDump} */
+    static fromBytes(data, maxThreads = 0) {
+        const bytes = rawBytes(data);
         const err = makeError();
         const handle = ffi_fon_deserialize_dump(bytes, BigInt(bytes.length), toThreads(maxThreads), err);
         if (!handle) {
-            throw nativeError(err.readInt32LE(0), err);
+            throw nativeError(readCode(err), err);
         }
         return wrapOwnedDump(handle);
     }
@@ -1766,11 +1741,11 @@ class FonDump {
      * @returns {FonDump}
      */
     static deserializeFromFile(filePath, maxThreads = 0) {
-        const pathBuf = stringBytes(filePath, 'filePath');
+        const pathBuf = pathBytes(filePath);
         const err = makeError();
         const handle = ffi_fon_deserialize_from_file(pathBuf, BigInt(pathBuf.length), toThreads(maxThreads), err);
         if (!handle) {
-            throw nativeError(err.readInt32LE(0), err);
+            throw nativeError(readCode(err), err);
         }
         return wrapOwnedDump(handle);
     }
@@ -1801,10 +1776,10 @@ function queryHandle(owner, release) {
 
 
 class QueryResource {
-    /** @param {object} handle @param {Function} release @param {Buffer} err */
+    /** @param {object} handle @param {Function} release @param {Uint8Array} err */
     constructor(handle, release, err) {
         if (!handle) {
-            throw nativeError(err.readInt32LE(0), err);
+            throw nativeError(readCode(err), err);
         }
         const state = { handle, release };
         queryStates.set(this, state);
@@ -1885,7 +1860,7 @@ function runSelect(source, query, maxThreads, idsOnly) {
             ? ffi_fon_indexed_select(sourceHandle, compiled, threads, err)
             : ffi_fon_dump_select(sourceHandle, compiled, threads, Number(idsOnly), err);
         if (!rows) {
-            throw nativeError(err.readInt32LE(0), err);
+            throw nativeError(readCode(err), err);
         }
         try {
             const ids = readIds(ffi_fon_rows_ids.bind(null, rows)).map(toSafeId);
@@ -1895,7 +1870,7 @@ function runSelect(source, query, maxThreads, idsOnly) {
             return ids.map((id, position) => {
                 const record = ffi_fon_rows_take(rows, BigInt(position), err);
                 if (!record) {
-                    throw nativeError(err.readInt32LE(0), err);
+                    throw nativeError(readCode(err), err);
                 }
                 return [id, wrapOwnedCollection(record)];
             });
@@ -1910,7 +1885,7 @@ function runSelect(source, query, maxThreads, idsOnly) {
 }
 
 
-/** @param {readonly string[]} fields @returns {Buffer} */
+/** @param {readonly string[]} fields @returns {Uint8Array} */
 function indexFields(fields) {
     if (!Array.isArray(fields)) {
         throw new TypeError('expected an array of index fields');
@@ -1945,13 +1920,16 @@ function setProbe(probe, value) {
 
 
 class FonIndexedFile extends QueryResource {
-    /** @param {string|Uint8Array} source @param {readonly string[]} [fields] */
+    /** @param {string|Uint8Array|Blob} source @param {readonly string[]} [fields] */
     constructor(source, fields = []) {
         const path = typeof source === 'string';
-        const data = path ? stringBytes(source, 'path') : rawBytes(source);
+        const blob = !hasFileSystem && typeof Blob !== 'undefined' && source instanceof Blob;
+        const data = path ? pathBytes(source) : blob ? source : rawBytes(source);
         const keys = indexFields(fields);
         const err = makeError();
-        const handle = ffi_fon_indexed_open(data, BigInt(data.length), Number(path), keys, BigInt(keys.length), err);
+        const handle = ffi_fon_indexed_open(
+            data, BigInt(blob ? data.size : data.length), blob ? 2 : Number(path), keys, BigInt(keys.length), err
+        );
         super(handle, ffi_fon_indexed_free, err);
     }
 
@@ -1983,7 +1961,7 @@ class FonIndexedFile extends QueryResource {
         const err = makeError();
         const record = ffi_fon_indexed_get(handle, toUint64(id), err);
         if (!record) {
-            const code = err.readInt32LE(0);
+            const code = readCode(err);
             if (code === FON_ERROR_NOT_FOUND) {
                 return null;
             }
@@ -2060,7 +2038,7 @@ class FonIndexedFile extends QueryResource {
 
     /** @param {string} path */
     rebindFile(path) {
-        this.#rebind(stringBytes(path, 'path'), true);
+        this.#rebind(pathBytes(path), true);
     }
 
 
@@ -2070,7 +2048,7 @@ class FonIndexedFile extends QueryResource {
     }
 
 
-    /** @param {Buffer} data @param {boolean} field */
+    /** @param {Uint8Array} data @param {boolean} field */
     #index(data, field) {
         const handle = queryHandle(this, ffi_fon_indexed_free);
         const err = makeError();

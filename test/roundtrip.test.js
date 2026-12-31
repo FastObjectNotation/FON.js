@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
-import { FonCollection, FonDump, nativeVersion, deserializeDumpFromFile } from '../src/index.js';
+import { FonCollection, FonDump, nativeVersion, deserializeDumpFromFile } from 'fastobjectnotation';
 
 // ==================== VERSION ====================
 
@@ -105,7 +105,9 @@ function assertAllKinds(col) {
     assert.equal(col.getDouble('doublePi'), Math.PI);
     assert.equal(col.getBool('bool'), false);
     assert.equal(col.getString('string'), 'hello');
-    assert.deepStrictEqual(col.getRaw('raw'), Buffer.from([0, 1, 127, 128, 255]));
+    const raw = [0, 1, 127, 128, 255];
+    const expected = process.execArgv.includes('--conditions=browser') ? new Uint8Array(raw) : Buffer.from(raw);
+    assert.deepStrictEqual(col.getRaw('raw'), expected);
     assert.deepStrictEqual(col.getByteArray('byteArray'), [0, 128, 255]);
     assert.deepStrictEqual(col.getShortArray('shortArray'), [-32768, 0, 32767]);
     assert.deepStrictEqual(col.getIntArray('intArray'), [-2147483648, 2147483647]);
@@ -334,7 +336,7 @@ test('FonCollection: addCollectionArray / getCollectionArray roundtrip', () => {
 
 // ==================== FILE ROUNDTRIP ====================
 
-test('FonDump: serializeToFile / deserializeDumpFromFile roundtrip', () => {
+test('FonDump: serializeToFile / deserializeDumpFromFile roundtrip', { skip: process.execArgv.includes('--conditions=browser') }, () => {
     const tmpFile = path.join(os.tmpdir(), `fon_test_${Date.now()}.fon`);
     try {
         const col = new FonCollection();

@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FonCollection, FonDump, FonError } from '../src/index.js';
+import { FonCollection, FonDump, FonError } from 'fastobjectnotation';
 
 function assertFonError(code) {
     return (error) => error instanceof FonError && error.code === code;

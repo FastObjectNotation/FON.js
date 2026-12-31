@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FonCollection, FonDump } from '../src/index.js';
+import { FonCollection, FonDump } from 'fastobjectnotation';
 
 test('keys() returns insertion order, and kind() reports each kind', () => {
     const col = new FonCollection();

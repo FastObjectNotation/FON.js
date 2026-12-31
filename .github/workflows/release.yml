@@ -66,17 +66,28 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Build WASM and test the browser entry and worker
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          npm run build:browser
+          npm run test:wasm
+          npm run test:browser
+
       - name: Stage artifact
         shell: bash
         run: |
           mkdir -p dist
           cp native/target/release/${{ matrix.artifact }} dist/${{ matrix.artifact_name }}
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            cp prebuilds/browser.js dist/browser.js
+          fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: dist/${{ matrix.artifact_name }}
+          path: dist/*
 
   # Installs the tarball exactly as a user would and loads the shipped library from it.
   verify-package:
@@ -113,6 +124,7 @@ jobs:
           npm init -y > /dev/null
           npm install "$RUNNER_TEMP"/fastobjectnotation-*.tgz
           node --input-type=module -e "import { FonCollection, nativeVersion } from 'fastobjectnotation'; const c = new FonCollection().addInt('id', 42); if (c.getInt('id') !== 42) { process.exit(1); } console.log('loaded native', nativeVersion());"
+          node --conditions=browser --input-type=module -e "import { FonCollection } from 'fastobjectnotation'; import { FonWorker } from 'fastobjectnotation/worker'; const c = FonCollection.deserialize('id=i:42'); if (c.getInt('id') !== 42 || !FonWorker.open) { process.exit(1); } c.free();"
 
   publish:
     name: Publish to npm & create Release

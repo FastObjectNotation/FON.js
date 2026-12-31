@@ -37,7 +37,7 @@ blob=r:"0rJua"
 | `d`  | `number`        | `pi=d:3.141592653589793`     |
 | `s`  | `string`        | `name=s:"Hello"`             |
 | `b`  | `boolean`       | `active=b:1`                 |
-| `r`  | `Buffer`        | `data=r:"0rJua"`             |
+| `r`  | `Uint8Array`    | `data=r:"0rJua"`             |
 | `o`  | `FonCollection` | `user=o:{id=i:1}`            |
 
 Every primitive and string type also has an array form (`xs=i:[1,2,3]`), and `o`
@@ -52,7 +52,8 @@ npm install fastobjectnotation
 ```
 
 The package includes the native library for Windows x64, Linux x64 and macOS arm64.
-On other platforms, build it from a clone as shown in [Build and test](#build-and-test).
+For other Node.js platforms, see [Build and test](#build-and-test).
+For the WebAssembly build, see [Browser files and workers](browser.md).
 
 ## API
 
@@ -61,7 +62,7 @@ On other platforms, build it from a clone as shown in [Build and test](#build-an
 Each kind has `add<Kind>`, `set<Kind>` and `get<Kind>` methods. `add` requires the key to be absent,
 `set` adds or replaces the field, and `get` is a typed read. `add` and `set` return the collection, so
 calls can be chained. `Long` and `ULong` accept `bigint` or `number` and return `bigint`; `Raw` accepts a
-`Uint8Array` and returns a `Buffer`.
+`Uint8Array` and returns a `Uint8Array` in browsers or a `Buffer` in Node.js.
 
 | Kind            | add                          | set                          | get                          |
 |-----------------|------------------------------|------------------------------|------------------------------|
@@ -113,7 +114,8 @@ Other members:
 |-------------------------------------------|-------------|
 | `new FonDump()`                           | Creates an empty owned dump. |
 | `FonDump.deserialize(text, maxThreads)`   | Parses a multi-line FON string into a new owned dump. |
-| `FonDump.deserializeFromFile(path, maxThreads)` | Reads a dump from a file into a new owned dump. |
+| `FonDump.fromBytes(data, maxThreads)`     | Parses a UTF-8 `Uint8Array` into an editable dump. |
+| `FonDump.deserializeFromFile(path, maxThreads)` | Reads a dump from a file in Node.js. |
 | `size`                                    | Number of live records. |
 | `disposed`                                | `true` after `free()`. |
 | `add(id, col)`                            | Adds a record; `ALREADY_EXISTS` if the id is present. Takes ownership of `col`. |
@@ -129,7 +131,7 @@ Other members:
 | `get(id)`                                 | Record view, or `null` when the id is absent. |
 | `entries()` / `[Symbol.iterator]()`       | `[id, view]` pairs in ascending id order. |
 | `serialize(maxThreads?)`                  | The whole dump as a multi-line string. `0` uses all cores. |
-| `serializeToFile(path, maxThreads)`       | Writes the whole dump to a file. |
+| `serializeToFile(path, maxThreads)`       | Writes the whole dump to a file in Node.js. |
 | `free()`                                  | Releases the dump and invalidates its views. |
 | `assertAlive()`                           | Throws if the dump was freed. |
 

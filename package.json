@@ -1,24 +1,48 @@
 {
   "name": "fastobjectnotation",
   "version": "0.6.0",
-  "description": "Fast, human-readable, line-oriented serialization format — a compact alternative to JSON for record-style data",
+  "description": "Fast Object Notation for Node.js and browsers, powered by Rust and WebAssembly",
   "type": "module",
   "main": "./src/index.js",
+  "browser": "./prebuilds/browser.js",
   "types": "./src/index.d.ts",
+  "imports": {
+    "#fon-runtime": {
+      "browser": "./src/wasm.js",
+      "default": "./src/node.js"
+    }
+  },
   "exports": {
     ".": {
       "types": "./src/index.d.ts",
-      "default": "./src/index.js"
+      "browser": "./prebuilds/browser.js",
+      "node": "./src/index.js",
+      "default": "./prebuilds/browser.js"
+    },
+    "./browser": {
+      "types": "./src/index.d.ts",
+      "default": "./prebuilds/browser.js"
+    },
+    "./worker": {
+      "types": "./src/worker.d.ts",
+      "default": "./src/worker.js"
     }
   },
   "files": [
     "src/index.js",
+    "src/node.js",
+    "src/worker.js",
+    "src/worker-entry.js",
+    "src/worker.d.ts",
     "src/index.d.ts",
     "prebuilds/"
   ],
   "scripts": {
     "test": "node --expose-gc --test --test-concurrency=1 test/roundtrip.test.js test/strings.test.js test/enumeration.test.js test/mutation.test.js test/views.test.js test/ownership.test.js test/serialize.test.js test/strict.test.js test/query.test.js",
-    "build": "cargo build --release --manifest-path native/Cargo.toml"
+    "test:wasm": "node --conditions=browser --expose-gc --test --test-concurrency=1",
+    "test:browser": "node scripts/browser-check.js",
+    "build": "cargo build --release --manifest-path native/Cargo.toml",
+    "build:browser": "cargo build --release --locked --target wasm32-unknown-unknown --manifest-path native/Cargo.toml && esbuild src/index.js --bundle --format=esm --target=es2022 --platform=browser --loader:.wasm=binary --outfile=prebuilds/browser.js"
   },
   "keywords": [
     "fon",
@@ -35,5 +59,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/FastObjectNotation/FON.js.git"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1"
   }
 }

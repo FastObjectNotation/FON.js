@@ -22,8 +22,9 @@ as Z85. Separate lines let Git merge edits to different records.
 npm install fastobjectnotation
 ```
 
-The package includes TypeScript declarations and native libraries for
-Windows x64, Linux x64 and macOS ARM64. Use Node.js 20.10 or later.
+The package includes TypeScript declarations. Node.js 20.10+ loads a native
+library on Windows x64, Linux x64 and macOS ARM64. Browser builds use the
+same Rust core compiled to WebAssembly.
 
 ## Read and write a record
 
@@ -41,12 +42,13 @@ try {
 }
 ```
 
-Use `FonDump.deserializeFromFile(path)` to load and edit a whole file.
-For selective reads, `FonIndexedFile.open(path, ['id'])` builds an in-memory
-index and leaves the file unchanged.
+Use `FonDump.fromBytes(data)` to load an editable dump or
+`FonIndexedFile.fromBytes(data, ['id'])` for selective reads. For large
+browser files, `FonWorker.open(file)` builds the index off the UI thread.
 
 ## Documentation
 
+- [Browser files, WebAssembly and workers](guide/browser.md)
 - [Reading, writing and editing records](https://github.com/FastObjectNotation/FON.js/blob/master/guide/records.md)
 - [Queries and indexed reads](https://github.com/FastObjectNotation/FON.js/blob/master/guide/queries.md)
 - [Format, API and build instructions](https://github.com/FastObjectNotation/FON.js/blob/master/guide/reference.md)
