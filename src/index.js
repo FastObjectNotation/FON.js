@@ -1723,11 +1723,13 @@ class FonDump {
     }
 
 
-    /** @param {Uint8Array} data @param {number} [maxThreads] @returns {FonDump} */
+    /** @param {Uint8Array|Blob} data @param {number} [maxThreads] @returns {FonDump} */
     static fromBytes(data, maxThreads = 0) {
-        const bytes = rawBytes(data);
+        const blob = !hasFileSystem && lib.readsBlob && data instanceof Blob;
+        const bytes = blob ? data : rawBytes(data);
         const err = makeError();
-        const handle = ffi_fon_deserialize_dump(bytes, BigInt(bytes.length), toThreads(maxThreads), err);
+        const length = BigInt(blob ? data.size : bytes.length);
+        const handle = ffi_fon_deserialize_dump(bytes, length, toThreads(maxThreads), err);
         if (!handle) {
             throw nativeError(readCode(err), err);
         }

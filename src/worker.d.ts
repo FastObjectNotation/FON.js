@@ -6,15 +6,19 @@ export type FonWorkerRow = [id: FonId, line: string];
 
 export type FonWorkerOptions = {
     signal?: AbortSignal;
+    /** 0 selects a pool by source size and CPU count. 1 forces single-threaded WASM. */
+    maxThreads?: number;
 } & (
     | { mode?: 'indexed'; fields?: readonly string[] }
     | { mode: 'editable'; fields?: never }
 );
 
 
-/** One dedicated browser worker and one WASM instance per open source. */
+/** A dedicated browser worker with an optional shared-memory Rayon pool. */
 export class FonWorker {
     readonly size: number;
+    /** Actual WASM compute threads, excluding the coordinator when a pool is active. */
+    readonly threadCount: number;
     readonly closed: boolean;
 
     private constructor();

@@ -1,43 +1,17 @@
-import binary from '../native/target/wasm32-unknown-unknown/release/fon_native.wasm';
+import { wasm } from '#wasm-instance';
+import { registerBlob, release_blob } from './blob.js';
 
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
-/** @type {Map<number, Blob>} */
-const blobs = new Map();
-let nextBlob = 1;
-
-
-/** @param {number} id @param {bigint} offset @param {number} target @param {number} size @returns {number} */
-function readBlob(id, offset, target, size) {
-    try {
-        const start = Number(offset);
-        const slice = blobs.get(id).slice(start, start + size);
-        const chunk = new FileReaderSync().readAsArrayBuffer(slice);
-        new Uint8Array(wasm.memory.buffer, target >>> 0, size).set(new Uint8Array(chunk));
-        return chunk.byteLength;
-    } catch {
-        return -1;
-    }
-}
-
-
-const { instance } = await WebAssembly.instantiate(binary, {
-    fon: {
-        read_blob: readBlob,
-        /** @param {number} id */
-        release_blob(id) {
-            blobs.delete(id);
-        },
-    },
-});
-const wasm = instance.exports;
 export const hasFileSystem = false;
 
 
 /** @param {Uint8Array} data @param {number} [start] @param {number} [end] @returns {string} */
 export function decodeText(data, start, end) {
-    return decoder.decode(data.subarray(start, end));
+    const view = data.subarray(start, end);
+    // TextDecoder requires an ordinary ArrayBuffer, including in an isolated worker.
+    return decoder.decode(view.buffer instanceof ArrayBuffer ? view : view.slice());
 }
 
 
@@ -148,6 +122,12 @@ function invoke(fn, signature, args) {
         if (typeof value !== 'object') {
             continue;
         }
+        // A threaded worker fills the input frame from the File without a JS copy of the entire file.
+        if (fn === wasm.fon_deserialize_dump && i === 0 && lib.readsBlob && value instanceof Blob) {
+            slots.push({ i, blob: value, offset: size });
+            size += Math.ceil(value.size / 8) * 8;
+            continue;
+        }
         const scalar = typeof type === 'function';
         const output = scalar || type.startsWith('out ');
         const view = scalar ? new type(1) : Array.isArray(value) ? arrayInput(type, value) : value;
@@ -174,7 +154,16 @@ function invoke(fn, signature, args) {
         for (const slot of slots) {
             const ptr = base + slot.offset;
             args[slot.i] = ptr;
-            if (slot.output) {
+            if (slot.blob) {
+                const id = registerBlob(slot.blob);
+                try {
+                    if (!wasm.fon_wasm_read_blob(id, ptr, slot.blob.size)) {
+                        throw new Error('Failed to read the FON file');
+                    }
+                } finally {
+                    release_blob(id);
+                }
+            } else if (slot.output) {
                 memory.fill(0, ptr, ptr + slot.data.length);
             } else {
                 memory.set(slot.data, ptr);
@@ -197,6 +186,8 @@ function invoke(fn, signature, args) {
 
 
 export const lib = {
+    readsBlob: typeof wasm.fon_wasm_read_blob === 'function' && typeof FileReaderSync !== 'undefined',
+
     /** @param {string} name @param {string} resultType @param {Array<string|Function>} signature */
     func(name, resultType, signature) {
         const fn = wasm[name];
@@ -210,8 +201,7 @@ export const lib = {
                 if (typeof FileReaderSync === 'undefined') {
                     throw new TypeError('Index a Blob inside a dedicated worker using FonWorker');
                 }
-                blobId = nextBlob++;
-                blobs.set(blobId, args[0]);
+                blobId = registerBlob(args[0]);
                 args[0] = blobId;
             }
             let result;
@@ -223,7 +213,7 @@ export const lib = {
                 return resultType === 'void *' ? result >>> 0 : result;
             } finally {
                 if (blobId && !result) {
-                    blobs.delete(blobId);
+                    release_blob(blobId);
                 }
             }
         };

@@ -3,6 +3,27 @@
 /** @typedef {import('./index.js').FonId} FonId */
 
 
+/** @param {FonWorkerSource} source @param {number} limit @returns {number} */
+function availableThreads(source, limit) {
+    if (!Number.isSafeInteger(limit) || limit < 0) {
+        throw new RangeError('maxThreads must be a non-negative integer');
+    }
+    if (limit === 1 || !globalThis.crossOriginIsolated || typeof SharedArrayBuffer === 'undefined') {
+        return 1;
+    }
+    const cores = navigator.hardwareConcurrency || 1;
+    if (limit > 0) {
+        return Math.min(cores, limit);
+    }
+    // Avoid encoding strings on the UI thread just to estimate the work.
+    const size = typeof source === 'string' ? source.length : source instanceof Blob ? source.size : source.byteLength;
+    if (size < 4 * 1024 * 1024) {
+        return 1;
+    }
+    return Math.min(cores, Math.max(2, Math.ceil(size / (16 * 1024 * 1024))));
+}
+
+
 /** Dedicated client. Importing this entry does not initialize WASM on the UI thread. */
 export class FonWorker {
     /** @type {Worker} */
@@ -11,6 +32,7 @@ export class FonWorker {
     #pending = new Map();
     #nextId = 0;
     #size = 0;
+    #threadCount = 1;
     #closed = false;
     /** @type {AbortSignal | undefined} */
     #signal;
@@ -21,6 +43,11 @@ export class FonWorker {
 
     get size() {
         return this.#size;
+    }
+
+
+    get threadCount() {
+        return this.#threadCount;
     }
 
 
@@ -59,7 +86,7 @@ export class FonWorker {
 
     /** @param {FonWorkerSource} source @param {FonWorkerOptions} [options] @returns {Promise<FonWorker>} */
     static async open(source, options = {}) {
-        const { mode = 'indexed', fields = [], signal } = options;
+        const { mode = 'indexed', fields = [], signal, maxThreads = 0 } = options;
         if (mode !== 'indexed' && mode !== 'editable') {
             throw new TypeError('Expected indexed or editable mode');
         }
@@ -73,12 +100,26 @@ export class FonWorker {
         } else if (!(source instanceof Blob || source instanceof Uint8Array || source instanceof ArrayBuffer)) {
             throw new TypeError('Expected FON text, a Blob, a Uint8Array or an ArrayBuffer');
         }
-        const client = new FonWorker(signal);
+        const count = availableThreads(source, maxThreads);
+        let client = new FonWorker(signal);
         try {
-            // Module evaluation awaits WASM instantiation. Wait for the listener before sending data.
-            await new Promise((resolve, reject) => {
-                client.#pending.set(0, { resolve, reject });
-            });
+            if (count > 1) {
+                // Limit only pool startup. Parsing a large file can legitimately take much longer.
+                const timer = setTimeout(() => client.close(), 15000);
+                try {
+                    const file = source instanceof Blob ? source : undefined;
+                    client.#threadCount = await client.#request('initialize', count, file);
+                } catch {
+                    client.close();
+                    signal?.throwIfAborted();
+                    client = new FonWorker(signal);
+                } finally {
+                    clearTimeout(timer);
+                }
+            }
+            if (client.#threadCount === 1) {
+                await client.#request('initialize', 1);
+            }
             await client.#request('open', source, mode, fields);
             return client;
         } catch (error) {

@@ -66,10 +66,13 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Set up WebAssembly toolchains
+        if: runner.os == 'Linux'
+        run: bash scripts/setup-wasm-ci.sh
+
       - name: Build WASM and test the browser entry and worker
         if: runner.os == 'Linux'
         run: |
-          rustup target add wasm32-unknown-unknown
           npm run build:browser
           npm run test:wasm
           npm run test:browser
@@ -80,7 +83,7 @@ jobs:
           mkdir -p dist
           cp native/target/release/${{ matrix.artifact }} dist/${{ matrix.artifact_name }}
           if [ "$RUNNER_OS" = "Linux" ]; then
-            cp prebuilds/browser.js dist/browser.js
+            cp prebuilds/browser.js prebuilds/threaded.js prebuilds/rayon-worker.js dist/
           fi
 
       - name: Upload artifact

@@ -42,7 +42,7 @@
     "test:wasm": "node --conditions=browser --expose-gc --test --test-concurrency=1",
     "test:browser": "node scripts/browser-check.js",
     "build": "cargo build --release --manifest-path native/Cargo.toml",
-    "build:browser": "cargo build --release --locked --target wasm32-unknown-unknown --manifest-path native/Cargo.toml && esbuild src/index.js --bundle --format=esm --target=es2022 --platform=browser --loader:.wasm=binary --outfile=prebuilds/browser.js"
+    "build:browser": "node scripts/build-browser.js"
   },
   "keywords": [
     "fon",

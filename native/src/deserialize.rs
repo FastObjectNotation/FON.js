@@ -34,6 +34,8 @@ unsafe fn deserialize_dump_into(
     max_threads: i32,
 ) -> Result<*mut c_void, Failure> {
     let bytes: &[u8] = slice_arg(data, len)?;
+    #[cfg(all(target_arch = "wasm32", feature = "web-threads"))]
+    crate::wasm::prepare_parser(bytes.len());
     let dump: FonDump = deserialize_dump_from_bytes(bytes, max_threads, &deserialize_options())?;
     Ok(Box::into_raw(Box::new(dump)).cast())
 }

@@ -44,7 +44,8 @@ try {
 
 Use `FonDump.fromBytes(data)` to load an editable dump or
 `FonIndexedFile.fromBytes(data, ['id'])` for selective reads. For large
-browser files, `FonWorker.open(file)` builds the index off the UI thread.
+browser files, `FonWorker.open(file)` builds the index off the UI thread and
+can use multiple threads on cross-origin isolated pages.
 
 ## Documentation
 
