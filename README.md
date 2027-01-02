@@ -45,6 +45,12 @@ Use `FonDump.fromBytes(data)` to load an editable dump or
 browser files, `FonWorker.open(file)` builds the index off the UI thread and
 can use multiple threads on cross-origin isolated pages.
 
+Use `FonLazyFile.open(path)` in Node.js or `FonWorker.open(file, { mode: 'lazy' })`
+in the browser to leave RAW fields on disk after an initial scan.
+[Deferred fields](https://github.com/FastObjectNotation/FON.js/blob/master/guide/queries.md#deferred-fields)
+can also be selected by name or size. Load them on demand and save edits
+without loading the remaining values into memory.
+
 ## Documentation
 
 - [Browser files, WebAssembly and workers](https://github.com/FastObjectNotation/FON.js/blob/master/guide/browser.md)

@@ -139,11 +139,41 @@ Other members:
 
 | Name                                             | Description |
 |--------------------------------------------------|-------------|
-| `nativeVersion()`                                | Version of the native library, e.g. `"0.7.0"`. |
+| `nativeVersion()`                                | Version of the native library, e.g. `"0.8.0"`. |
 | `setRawUnpack(value)`                            | Decodes raw blobs while parsing. Process-wide; off by default. |
 | `setMaxDepth(depth)`                             | Maximum nesting depth while parsing. Process-wide; default 64, minimum 1, at most 128. |
 | `deserializeDumpFromFile(path, maxThreads)`      | Same as `FonDump.deserializeFromFile`. |
 | `FonError`                                       | Error with a `code` property; see Memory and lifetime for the codes. |
+
+### FonLazyFile
+
+[Examples and load policies](queries.md#deferred-fields) cover staged loading
+and editing. Opening scans the entire source once. Only selected top-level
+values are deferred. Each array or nested object is a single value.
+
+| Operation | Behavior |
+| --- | --- |
+| `FonLazyFile.open(path)` | Defers RAW by default. Select by type, name or encoded size. |
+| `get(id)` | Returns an independent snapshot of loaded fields. |
+| `fields(id)` | Reports original byte ranges and types, plus loaded and dirty flags. |
+| `load(id, key)` | Reads one field on demand and returns a one-field snapshot. |
+| `unload(id, key)` | Releases a clean value. Existing snapshots remain valid. |
+| `preload({ maxBytes: n })` | Loads matching deferred fields up to a per-value size limit and returns the count. |
+| `update(id, changes)` | Replaces existing fields in memory. |
+| `verify()` | Checks all source bytes against the original checksum. |
+| `saveNew(path)` | Streams the complete document to a new path, preserving untouched bytes. |
+| `serialize()` | Materializes the complete output in memory. |
+
+Set `types` to an empty string to select only by field name or size.
+`aboveBytes` defers values strictly above the threshold, including quotes or
+brackets in the byte count. The application chooses when to preload.
+Keep the source unchanged. Rebinding a detached record index now checks the
+length and checksum before reusing offsets.
+
+Call `free()` on owned collections and the file. Inspect `FonError.code` for
+`SOURCE_UNAVAILABLE`, `SOURCE_MODIFIED` or `DATA_CORRUPTED`. In a browser,
+[open a worker](browser.md#deferred-fields) with `{ mode: 'lazy' }` to read a
+`File` or `Blob`. Path-based methods require Node.js.
 
 ## Build and test
 
