@@ -112,6 +112,12 @@ extern "C" {
 #define FON_ERROR_TYPE_MISMATCH     7   /* key present, value has another type */
 #define FON_ERROR_ALREADY_EXISTS    8   /* FON_PUT_ADD on an existing key or id */
 #define FON_ERROR_STALE_VIEW        9   /* reserved for wrappers: a borrowed view outlived its target */
+#define FON_ERROR_SOURCE_UNAVAILABLE  10
+#define FON_ERROR_SOURCE_MODIFIED     11
+#define FON_ERROR_INDEX_INVALIDATED   12
+#define FON_ERROR_DATA_CORRUPTED      13
+#define FON_ERROR_READ_FAILED         14
+#define FON_ERROR_NOT_LOADED          15
 
 
 /* ==================== PUT MODES ==================== */
@@ -326,6 +332,28 @@ int32_t fon_rows_ids(void* rows, uint64_t* buffer, int64_t capacity, int64_t* ac
 void* fon_rows_take(void* rows, int64_t position, FonError* err);
 
 
+/* Deferred top-level fields. Rules contain type letters on the first line,
+ * then one name per line. -1 disables the encoded byte limit. Open defers
+ * matching fields or those over the limit. Preload applies an upper bound.
+ * get returns an OWNED collection. Modes: 0 resident, 1 load one, 2 metadata,
+ * 3 resident key only. save_new never overwrites an existing path. */
+void* fon_lazy_open(
+    const uint8_t* data, int64_t length, int32_t source_kind,
+    const uint8_t* rules, int64_t rules_len, int64_t limit, FonError* err
+);
+void fon_lazy_free(void* handle);
+int64_t fon_lazy_size(void* handle);
+void* fon_lazy_get(void* handle, uint64_t id, const uint8_t* key, int64_t len, int32_t mode, FonError* err);
+int32_t fon_lazy_update(void* handle, uint64_t id, void* changes, FonError* err);
+int32_t fon_lazy_unload(void* handle, uint64_t id, const uint8_t* key, int64_t len, FonError* err);
+int32_t fon_lazy_preload(
+    void* handle, const uint8_t* rules, int64_t len, int64_t limit,
+    int32_t threads, int64_t* count, FonError* err
+);
+int32_t fon_lazy_verify(void* handle, FonError* err);
+int32_t fon_lazy_save_new(void* handle, const uint8_t* path, int64_t len, FonError* err);
+int32_t fon_lazy_serialize(void* handle, uint8_t** out, int64_t* len, FonError* err);
+
 /* ==================== INDEXED READS ==================== */
 /* is_path = 1 opens a UTF-8 path read-only. 0 copies the input bytes.
  * fields is a LF-separated list of nonempty keys, or empty for offsets only.
@@ -351,7 +379,7 @@ int32_t fon_indexed_lookup(
     uint64_t* buffer, int64_t capacity, int64_t* actual, FonError* err
 );
 /* detach closes the source and retains size, ranges and lookups.
- * Rebind a detached handle only to identical data. Only length is checked. */
+ * Rebind checks source length and checksum before reusing a detached index. */
 int32_t fon_indexed_detach(void* indexed, FonError* err);
 int32_t fon_indexed_rebind(void* indexed, const uint8_t* source, int64_t len, int32_t is_path, FonError* err);
 

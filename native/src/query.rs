@@ -33,6 +33,8 @@ impl<T: Read + Seek + Send> ReadSeek for T {
 
 type Source = Box<dyn ReadSeek>;
 
+include!("../fon-rust/ffi/lazy.rs");
+
 
 struct Indexed {
     file: Option<IndexedFile<Source>>,
@@ -424,12 +426,13 @@ pub extern "C" fn fon_indexed_rebind(
             if handle.file.is_some() {
                 return Err(invalid("detach the current source before rebinding"));
             }
-            let (reader, length): (Source, u64) = source_arg(source, len, is_path)?;
+            let (mut reader, length): (Source, u64) = source_arg(source, len, is_path)?;
             if length != handle.length {
                 return Err(invalid("source length does not match the index"));
             }
+            handle.index()?.verify(&mut reader)?;
             let index: RecordIndex = handle.detached.take().ok_or_else(|| invalid("index is unavailable"))?;
-            handle.file = Some(IndexedFile::from_index(reader, index, &handle.options)?);
+            handle.file = Some(IndexedFile::from_trusted_index(reader, index, &handle.options)?);
             Ok(())
         })
     };

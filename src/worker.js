@@ -87,10 +87,10 @@ export class FonWorker {
     /** @param {FonWorkerSource} source @param {FonWorkerOptions} [options] @returns {Promise<FonWorker>} */
     static async open(source, options = {}) {
         const { mode = 'indexed', fields = [], signal, maxThreads = 0 } = options;
-        if (mode !== 'indexed' && mode !== 'editable') {
-            throw new TypeError('Expected indexed or editable mode');
+        if (!['indexed', 'editable', 'lazy'].includes(mode)) {
+            throw new TypeError('Expected indexed, lazy or editable mode');
         }
-        if (!Array.isArray(fields) || (mode === 'editable' && fields.length)) {
+        if (!Array.isArray(fields) || (mode !== 'indexed' && fields.length)) {
             throw new TypeError('Only indexed mode accepts an array of fields');
         }
         if (typeof source === 'string') {
@@ -120,7 +120,7 @@ export class FonWorker {
             if (client.#threadCount === 1) {
                 await client.#request('initialize', 1);
             }
-            await client.#request('open', source, mode, fields);
+            await client.#request('open', source, mode, fields, options.defer);
             return client;
         } catch (error) {
             client.close();
@@ -156,6 +156,42 @@ export class FonWorker {
     /** @returns {Promise<string>} */
     serialize() {
         return this.#request('serialize');
+    }
+
+
+    /** @param {FonId} id @returns {Promise<string>} */
+    fields(id) {
+        return this.#request('fields', id);
+    }
+
+
+    /** @param {FonId} id @param {string} field @returns {Promise<string>} */
+    load(id, field) {
+        return this.#request('load', id, field);
+    }
+
+
+    /** @param {FonId} id @param {string} field @returns {Promise<void>} */
+    unload(id, field) {
+        return this.#request('unload', id, field);
+    }
+
+
+    /** @param {FonId} id @param {string} line @returns {Promise<void>} */
+    update(id, line) {
+        return this.#request('update', id, line);
+    }
+
+
+    /** @param {import('./index.js').FonPreloadOptions} [options] @returns {Promise<number>} */
+    preload(options) {
+        return this.#request('preload', options);
+    }
+
+
+    /** @returns {Promise<void>} */
+    verify() {
+        return this.#request('verify');
     }
 
 

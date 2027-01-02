@@ -32,6 +32,12 @@ export type FonErrorCode =
     | 'TYPE_MISMATCH'
     | 'ALREADY_EXISTS'
     | 'STALE_VIEW'
+    | 'SOURCE_UNAVAILABLE'
+    | 'SOURCE_MODIFIED'
+    | 'INDEX_INVALIDATED'
+    | 'DATA_CORRUPTED'
+    | 'READ_FAILED'
+    | 'NOT_LOADED'
     | 'UNKNOWN';
 
 /**
@@ -296,6 +302,41 @@ export class FonDump {
 }
 
 export type FonId = number | bigint;
+
+
+export interface FonDeferOptions {
+    /** FON type letters, default 'r'. Pass an empty string to select by field or size alone. */
+    types?: string;
+    fields?: readonly string[];
+    aboveBytes?: number;
+}
+
+export interface FonPreloadOptions {
+    types?: string;
+    fields?: readonly string[];
+    maxBytes?: number;
+}
+
+/** Returned collections are independent snapshots. Call free() on them when finished. */
+export class FonLazyFile {
+    readonly size: number;
+    readonly disposed: boolean;
+
+    constructor(source: string | Uint8Array | Blob, options?: FonDeferOptions);
+    static open(path: string, options?: FonDeferOptions): FonLazyFile;
+    static fromBytes(data: Uint8Array, options?: FonDeferOptions): FonLazyFile;
+    get(id: FonId): FonCollection;
+    fields(id: FonId): FonCollection;
+    load(id: FonId, field: string): FonCollection;
+    unload(id: FonId, field: string): void;
+    update(id: FonId, changes: FonCollection): void;
+    preload(options?: FonPreloadOptions, maxThreads?: number): number;
+    verify(): void;
+    saveNew(path: string): void;
+    serialize(): string;
+    free(): void;
+    [Symbol.dispose](): void;
+}
 export type FonRow = [id: FonId, record: FonCollection];
 
 
@@ -333,9 +374,9 @@ export class FonIndexedFile {
     execute(sql: string): void;
     /** Release the source and keep offsets and lookups available. */
     detach(): void;
-    /** Requires identical data. Only the length is checked. */
+    /** Reuses a detached index after checking the source length and checksum. */
     rebindFile(path: string): void;
-    /** Requires identical data. Only the length is checked. */
+    /** Reuses a detached index after checking the source length and checksum. */
     rebindBytes(data: Uint8Array): void;
     free(): void;
     [Symbol.dispose](): void;

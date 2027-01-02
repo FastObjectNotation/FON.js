@@ -58,6 +58,12 @@ impl From<CoreError> for Failure {
             CoreError::Parse(_) => FON_ERROR_PARSE_FAILED,
             CoreError::Write(_) => FON_ERROR_WRITE_FAILED,
             CoreError::Io(_) => FON_ERROR_FILE_NOT_FOUND,
+            CoreError::SourceUnavailable(_) => 10,
+            CoreError::SourceModified(_) => 11,
+            CoreError::IndexInvalidated(_) => 12,
+            CoreError::DataCorrupted(_) => 13,
+            CoreError::ReadFailed(_) => 14,
+            CoreError::NotLoaded(_) => 15,
             _ => FON_ERROR_INVALID_ARGUMENT,
         };
         Failure::new(code, error.to_string())

@@ -197,7 +197,7 @@ export const lib = {
         /** @param {...unknown} args */
         return (...args) => {
             let blobId = 0;
-            if (name === 'fon_indexed_open' && args[2] === 2) {
+            if ((name === 'fon_indexed_open' || name === 'fon_lazy_open') && args[2] === 2) {
                 if (typeof FileReaderSync === 'undefined') {
                     throw new TypeError('Index a Blob inside a dedicated worker using FonWorker');
                 }

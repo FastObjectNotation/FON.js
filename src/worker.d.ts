@@ -1,4 +1,4 @@
-import type { FonId } from './index.js';
+import type { FonDeferOptions, FonId, FonPreloadOptions } from './index.js';
 
 
 export type FonWorkerSource = Blob | Uint8Array | ArrayBuffer | string;
@@ -11,6 +11,7 @@ export type FonWorkerOptions = {
 } & (
     | { mode?: 'indexed'; fields?: readonly string[] }
     | { mode: 'editable'; fields?: never }
+    | { mode: 'lazy'; defer?: FonDeferOptions; fields?: never }
 );
 
 
@@ -23,17 +24,25 @@ export class FonWorker {
 
     private constructor();
 
-    /** A string contains FON data. A File or Blob supports bounded reads in indexed mode. */
+    /** A string contains FON data. A File or Blob supports bounded reads in indexed and lazy modes. */
     static open(source: FonWorkerSource, options?: FonWorkerOptions): Promise<FonWorker>;
 
     get(id: FonId): Promise<string | null>;
+    /** Indexed or editable mode. */
     select(sql: string): Promise<FonWorkerRow[]>;
 
     /** Indexed mode only. */
     lookup(field: string, value: string | number | bigint | boolean): Promise<FonId[] | null>;
+    /** Lazy mode only. */
+    fields(id: FonId): Promise<string>;
+    load(id: FonId, field: string): Promise<string>;
+    unload(id: FonId, field: string): Promise<void>;
+    update(id: FonId, line: string): Promise<void>;
+    preload(options?: FonPreloadOptions): Promise<number>;
+    verify(): Promise<void>;
     /** Editable mode only. */
     execute(sql: string): Promise<number>;
-    /** Editable mode only. */
+    /** Editable or lazy mode. */
     serialize(): Promise<string>;
 
     /** Stop immediately, including an in-flight query. */

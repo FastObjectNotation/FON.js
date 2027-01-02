@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FonCollection, FonDump, FonError, FonIndexedFile, FonSelect, setRawUnpack } from 'fastobjectnotation';
+import { FonCollection, FonDump, FonError, FonIndexedFile, FonLazyFile, FonSelect, setRawUnpack } from 'fastobjectnotation';
 
 
 const drawing = 'canvasId=i:37,x=i:10,y=i:5,meta=o:{z=i:1},layer=s:"ink"\r\n'
@@ -146,4 +146,37 @@ test('byte sources keep an owned copy and defer parsing unselected records', () 
     assert.deepEqual(scalars.lookup('key', 2n ** 64n - 1n), [0]);
     assert.deepEqual(scalars.lookup('ok', true), [0]);
     scalars.free();
+});
+
+
+test('deferred fields preserve original bytes and return independent snapshots', () => {
+    const text = 'id=i:1,p=r:"00000",n=i:03\r\n';
+    const file = FonLazyFile.fromBytes(Buffer.from(text), { fields: ['n'] });
+    const row = file.get(0);
+    assert.equal(row.serialize(), 'id=i:1');
+    row.setInt('id', 2);
+    assert.equal(file.serialize(), text);
+    assert.equal(file.preload({ maxBytes: 2 }, 2), 1);
+    assert.equal(file.preload({ maxBytes: 2 }, 2), 0);
+    const value = file.load(0, 'p');
+    file.unload(0, 'p');
+    file.update(0, row);
+    assert.throws(() => file.unload(0, 'id'), { code: 'INVALID_ARGUMENT' });
+    file.verify();
+    assert.equal(file.serialize(), text.replace('id=i:1', 'id=i:2'));
+    file.free();
+    assert.equal(value.serialize(), 'p=r:"00000"');
+    value.free();
+    row.free();
+});
+
+
+test('a rejected same-length replacement keeps the detached index reusable', () => {
+    const bytes = Buffer.from('id=i:1');
+    const file = FonIndexedFile.fromBytes(bytes, ['id']);
+    file.detach();
+    assert.throws(() => file.rebindBytes(Buffer.from('id=i:2')), { code: 'INDEX_INVALIDATED' });
+    file.rebindBytes(bytes);
+    assert.deepEqual(file.lookup('id', 1), [0]);
+    file.free();
 });

@@ -154,3 +154,39 @@ origin, preserving the directory layout.
 For bundled applications, enable module workers and preserve the worker URL
 relative to its module. A restrictive content security policy must allow the
 worker and WebAssembly compilation.
+
+## Deferred fields
+
+Open a `File` or `Blob` in lazy mode to retain the original source and read
+individual top-level fields in the worker. The first scan reads the entire
+source in bounded chunks. The browser retains ownership of the file.
+
+```ts
+import { FonWorker } from 'fastobjectnotation/worker';
+
+
+async function inspect(file: File): Promise<void> {
+    const worker: FonWorker = await FonWorker.open(file, {
+        mode: 'lazy',
+        defer: { types: 'r', fields: ['history'], aboveBytes: 1_048_576 }
+    });
+    try {
+        console.log(await worker.get(0));
+        await worker.preload({ maxBytes: 65_536 });
+        console.log(await worker.fields(0));
+        const payload: string = await worker.load(0, 'payload');
+        console.log(payload.length);
+        await worker.unload(0, 'payload');
+        await worker.update(0, 'score=i:42');
+        await worker.verify();
+    } finally {
+        worker.close();
+    }
+}
+```
+
+`get`, `fields` and `load` return FON text. `update` accepts a single line
+with existing fields. `serialize()` returns the complete document as one
+string, including untouched deferred fields. It can require substantial
+memory. Schedule calls in priority order. Use indexed mode for SQL queries
+and editable mode for SQL mutations.

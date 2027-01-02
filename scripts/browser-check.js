@@ -199,7 +199,26 @@ try {
     assert.ok(parallel.forced[1].includes('🙂'));
     assert.deepEqual(parallel.small, [1, 'x=i:1']);
     assert.equal(parallel.invalid, 'RangeError');
-    console.log('Chromium verified parallel indexed and editable File reads and the thread limit.');
+    const lazy = await page.evaluate(async () => {
+        const { FonWorker } = await import('/src/worker.js');
+        const file = new File(['id=i:1,asset=r:"', '00000'.repeat(500000), '",v=i:03\r\nid=i:2,asset=r:"00000"'], 'file.fon');
+        const results = [];
+        for (const maxThreads of [1, 2]) {
+            const doc = await FonWorker.open(file, { mode: 'lazy', maxThreads });
+            try {
+                results.push(doc.threadCount, await doc.get(0), await doc.preload({ maxBytes: 10 }), await doc.load(1, 'asset'));
+                await doc.unload(1, 'asset');
+                await doc.update(0, 'id=i:9');
+                await doc.verify();
+                results.push((await doc.serialize()) === (await file.text()).replace('id=i:1', 'id=i:9'));
+            } finally {
+                doc.close();
+            }
+        }
+        return results;
+    });
+    assert.deepEqual(lazy, [1, 2].flatMap(n => [n, 'id=i:1,v=i:3', 1, 'asset=r:"00000"', true]));
+    console.log('Chromium verified indexed, editable and lazy File reads and the thread limit.');
     const before = singleLoads;
     const errors = await page.evaluate(async () => {
         const { FonWorker } = await import('/src/worker.js');

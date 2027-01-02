@@ -14,7 +14,7 @@ use crate::error::{finish, invalid, str_arg, to_i64, Failure, FonError};
 
 
 /// Rejects NULL output parameters before any work is done.
-unsafe fn check_out(out: *mut *mut u8, out_len: *mut i64) -> Result<(), Failure> {
+pub(crate) unsafe fn check_out(out: *mut *mut u8, out_len: *mut i64) -> Result<(), Failure> {
     if out.is_null() || out_len.is_null() {
         return Err(invalid("out and out_len must not be null"));
     }
@@ -23,7 +23,7 @@ unsafe fn check_out(out: *mut *mut u8, out_len: *mut i64) -> Result<(), Failure>
 
 
 /// Hands a library-owned copy of `bytes` to the caller. Empty output yields NULL and 0.
-unsafe fn hand_out(bytes: Vec<u8>, out: *mut *mut u8, out_len: *mut i64) {
+pub(crate) unsafe fn hand_out(bytes: Vec<u8>, out: *mut *mut u8, out_len: *mut i64) {
     if bytes.is_empty() {
         ptr::write(out, ptr::null_mut());
         ptr::write(out_len, 0);

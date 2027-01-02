@@ -42,6 +42,12 @@ const ERROR_CODE_NAMES = {
     7: 'TYPE_MISMATCH',
     8: 'ALREADY_EXISTS',
     9: 'STALE_VIEW',
+    10: 'SOURCE_UNAVAILABLE',
+    11: 'SOURCE_MODIFIED',
+    12: 'INDEX_INVALIDATED',
+    13: 'DATA_CORRUPTED',
+    14: 'READ_FAILED',
+    15: 'NOT_LOADED',
 };
 
 const TYPE_NAMES = {
@@ -229,6 +235,23 @@ const ffi_fon_rows_free = lib.func('fon_rows_free', 'void', ['void *']);
 const ffi_fon_rows_size = lib.func('fon_rows_size', 'int64', ['void *']);
 const ffi_fon_rows_ids = lib.func('fon_rows_ids', 'int32', ['void *', ffi.output('uint64 *'), 'int64', OUT_I64, INOUT_ERR]);
 const ffi_fon_rows_take = lib.func('fon_rows_take', 'void *', ['void *', 'int64', INOUT_ERR]);
+const lazyOpen = lib.func(
+    'fon_lazy_open', 'void *', ['uint8 *', 'int64', 'int32', 'uint8 *', 'int64', 'int64', INOUT_ERR]
+);
+const lazySize = lib.func('fon_lazy_size', 'int64', ['void *']);
+const lazyFree = lib.func('fon_lazy_free', 'void', ['void *']);
+const lazyGet = lib.func(
+    'fon_lazy_get', 'void *', ['void *', 'uint64', 'uint8 *', 'int64', 'int32', INOUT_ERR]
+);
+const lazyUpdate = lib.func('fon_lazy_update', 'int32', ['void *', 'uint64', 'void *', INOUT_ERR]);
+const lazyUnload = lib.func('fon_lazy_unload', 'int32', ['void *', 'uint64', 'uint8 *', 'int64', INOUT_ERR]);
+const lazyPreload = lib.func(
+    'fon_lazy_preload', 'int32', ['void *', 'uint8 *', 'int64', 'int64', 'int32', OUT_I64, INOUT_ERR]
+);
+const lazyVerify = lib.func('fon_lazy_verify', 'int32', ['void *', INOUT_ERR]);
+const lazySaveNew = lib.func('fon_lazy_save_new', 'int32', ['void *', 'uint8 *', 'int64', INOUT_ERR]);
+const lazySerialize = lib.func('fon_lazy_serialize', 'int32', ['void *', ffi.out('uint8 *'), OUT_I64, INOUT_ERR]);
+
 const ffi_fon_indexed_open = lib.func(
     'fon_indexed_open', 'void *', ['uint8 *', 'int64', 'int32', 'uint8 *', 'int64', INOUT_ERR]
 );
@@ -2103,7 +2126,133 @@ function deserializeDumpFromFile(filePath, maxThreads = 0) {
     return FonDump.deserializeFromFile(filePath, maxThreads);
 }
 
+/** @param {string} types @param {readonly string[]} fields @param {number} limit */
+function lazyRules(types, fields, limit) {
+    if (typeof types !== 'string' || /[\r\n]/.test(types) || !Number.isSafeInteger(limit) || limit < -1) {
+        throw new TypeError('Expected type letters and an encoded byte limit');
+    }
+    indexFields(fields);
+    return stringBytes([types, ...fields].join('\n'), 'rules');
+}
+
+
+/** An immutable source with explicit field loading and a private edit overlay. */
+class FonLazyFile extends QueryResource {
+    /** @param {string|Uint8Array|Blob} source @param {import('./index.js').FonDeferOptions} [options] */
+    constructor(source, { types = 'r', fields = [], aboveBytes = -1 } = {}) {
+        const path = typeof source === 'string';
+        const blob = !hasFileSystem && typeof Blob !== 'undefined' && source instanceof Blob;
+        const data = path ? pathBytes(source) : blob ? source : rawBytes(source);
+        const rules = lazyRules(types, fields, aboveBytes);
+        const err = makeError();
+        const handle = lazyOpen(
+            data, BigInt(blob ? data.size : data.length), blob ? 2 : Number(path),
+            rules, BigInt(rules.length), BigInt(aboveBytes), err
+        );
+        super(handle, lazyFree, err);
+    }
+
+
+    /** @param {string} path @param {import('./index.js').FonDeferOptions} [options] */
+    static open(path, options) {
+        return new FonLazyFile(path, options);
+    }
+
+
+    /** @param {Uint8Array} bytes @param {import('./index.js').FonDeferOptions} [options] */
+    static fromBytes(bytes, options) {
+        return new FonLazyFile(rawBytes(bytes), options);
+    }
+
+
+    get size() {
+        return Number(lazySize(queryHandle(this, lazyFree)));
+    }
+
+
+    /** @param {number|bigint} id */
+    get(id) {
+        return this.#read(id, '', 0);
+    }
+
+
+    /** @param {number|bigint} id */
+    fields(id) {
+        return this.#read(id, '', 2);
+    }
+
+
+    /** @param {number|bigint} id @param {string} field */
+    load(id, field) {
+        return this.#read(id, field, 1);
+    }
+
+
+    /** @param {number|bigint} id @param {string} field */
+    unload(id, field) {
+        const key = stringBytes(field, 'field');
+        const err = makeError();
+        ensureOk(lazyUnload(queryHandle(this, lazyFree), toUint64(id), key, BigInt(key.length), err), err);
+    }
+
+
+    /** @param {number|bigint} id @param {FonCollection} changes */
+    update(id, changes) {
+        const err = makeError();
+        ensureOk(lazyUpdate(queryHandle(this, lazyFree), toUint64(id), resolveHandle(changes), err), err);
+    }
+
+
+    /** @param {import('./index.js').FonPreloadOptions} [options] @param {number} [maxThreads] */
+    preload({ types = '', fields = [], maxBytes = -1 } = {}, maxThreads = 0) {
+        const rules = lazyRules(types, fields, maxBytes);
+        const err = makeError();
+        const count = [0n];
+        ensureOk(lazyPreload(
+            queryHandle(this, lazyFree), rules, BigInt(rules.length), BigInt(maxBytes),
+            toThreads(maxThreads), count, err
+        ), err);
+        return Number(count[0]);
+    }
+
+
+    verify() {
+        const err = makeError();
+        ensureOk(lazyVerify(queryHandle(this, lazyFree), err), err);
+    }
+
+
+    /** @param {string} path */
+    saveNew(path) {
+        const bytes = pathBytes(path);
+        const err = makeError();
+        ensureOk(lazySaveNew(queryHandle(this, lazyFree), bytes, BigInt(bytes.length), err), err);
+    }
+
+
+    serialize() {
+        const out = [null];
+        const len = [0n];
+        const err = makeError();
+        ensureOk(lazySerialize(queryHandle(this, lazyFree), out, len, err), err);
+        return takeNativeText(out[0], len[0]);
+    }
+
+
+    /** @param {number|bigint} id @param {string} name @param {number} mode */
+    #read(id, name, mode) {
+        const key = stringBytes(name, 'field');
+        const err = makeError();
+        const record = lazyGet(queryHandle(this, lazyFree), toUint64(id), key, BigInt(key.length), mode, err);
+        if (!record) {
+            throw nativeError(readCode(err), err);
+        }
+        return wrapOwnedCollection(record);
+    }
+}
+
+
 export {
-    FonCollection, FonDump, FonError, FonIndexedFile, FonSelect,
+    FonCollection, FonDump, FonError, FonIndexedFile, FonLazyFile, FonSelect,
     nativeVersion, setRawUnpack, setMaxDepth, deserializeDumpFromFile
 };

@@ -40,7 +40,7 @@ Use `bigint` for integers above the safe range.
 
 Use `detach()` to release the source and keep offsets and lookups. Call
 `rebindFile(path)` or `rebindBytes(data)` only with identical data. The library checks
-length alone. Rebuild the index after a save, checkout or merge.
+the length and reads the source to verify its checksum. Rebuild the index if any bytes changed.
 
 Both `select(query, maxThreads = 0)` methods accept SQL or a reusable `FonSelect`.
 Each result is an array of original IDs paired with independently owned collections.
@@ -52,3 +52,52 @@ Queries support comparisons, `AND`, `OR`, `IN`, inclusive `BETWEEN`, `EXISTS`,
 in the result. Missing fields are omitted. Use `SELECT *` for full records.
 `UPDATE` and `DELETE` require `WHERE` and return the affected count. A failed
 arithmetic update leaves the original values intact.
+
+## Deferred fields
+
+Use `FonLazyFile` to open a document while leaving selected values on disk.
+Opening scans all bytes once and keeps an in-memory directory of top-level
+fields. A byte-array source is copied in full. Use a file path for bounded
+input buffering. No index or cache files are created.
+
+```ts
+import { FonCollection, FonLazyFile } from 'fastobjectnotation';
+
+
+using file = FonLazyFile.open('records.fon', { fields: ['history'], aboveBytes: 1_048_576 });
+using first = file.get(0);
+const loaded: number = file.preload({ maxBytes: 65_536 });
+using payload = file.load(0, 'payload');
+file.unload(0, 'payload');
+using changes = FonCollection.deserialize('score=i:42');
+file.update(0, changes);
+file.saveNew('updated.fon');
+```
+
+This example uses Node.js and explicit resource management. In runtimes without
+`using`, call `free()` on each returned collection and the file in a `finally`
+block. For asynchronous browser use, see [worker mode](browser.md#deferred-fields).
+
+The opening policy defers RAW by default. A matching type letter, a named
+field or a size above the limit defers that field. Use an empty type string
+to select by name or size alone. Arrays and nested objects load as a unit.
+Sizes count encoded bytes, including quotes and brackets.
+
+Preloading selects remaining fields by type or name, then applies the
+inclusive size limit to each value. Omit both filters to select all types.
+Call it again without a size limit to finish loading. Earlier successful
+batches remain available if a later batch fails.
+
+Use `fields` to inspect original offsets, sizes, types and current load
+and edit flags. `get` returns a snapshot of loaded fields. Loading one field
+returns a separate one-field snapshot. `update` replaces existing top-level
+fields. Edited fields cannot be unloaded.
+
+Keep the source unchanged. Range reads check file metadata and the selected
+bytes. `verify` checks the full source checksum. A checksum detects changes
+since opening. It cannot validate a payload that was already malformed.
+Decoding errors may surface only on load. Reopen after a checkout or merge.
+
+Use `saveNew` to stream the complete document to a new path. Unchanged bytes
+are copied directly, including deferred values. Existing paths are refused.
+Serializing the full document into memory allocates the complete output.

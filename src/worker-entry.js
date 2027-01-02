@@ -3,7 +3,7 @@
 
 /** @type {FonApi} */
 let api;
-/** @type {import('./index.js').FonDump | import('./index.js').FonIndexedFile} */
+/** @type {import('./index.js').FonDump | import('./index.js').FonIndexedFile | import('./index.js').FonLazyFile} */
 let records;
 /** @type {boolean} */
 let threaded = false;
@@ -26,35 +26,74 @@ async function initialize(count, source) {
 }
 
 
-/** @param {Blob|ArrayBuffer|Uint8Array|string} source @param {string} mode @param {string[]} fields */
-function openSource(source, mode, fields) {
+/**
+ * @param {Blob|ArrayBuffer|Uint8Array|string} source
+ * @param {string} mode
+ * @param {string[]} fields
+ * @param {import('./index.js').FonDeferOptions} [defer]
+ */
+function openSource(source, mode, fields, defer) {
     const { FonDump, FonIndexedFile } = api;
     if (mode === 'indexed' && source instanceof Blob) {
         return new FonIndexedFile(source, fields);
     }
     if (typeof source === 'string') {
         source = new TextEncoder().encode(source);
-    } else if (source instanceof Blob && !threaded) {
+    } else if (mode === 'editable' && source instanceof Blob && !threaded) {
         source = new FileReaderSync().readAsArrayBuffer(source);
     }
     const data = source instanceof ArrayBuffer ? new Uint8Array(source) : source;
+    if (mode === 'lazy') {
+        return new api.FonLazyFile(data, defer);
+    }
     return mode === 'indexed' ? FonIndexedFile.fromBytes(data, fields) : FonDump.fromBytes(data);
 }
 
 
 /** @param {string} operation @param {Array} args */
 function run(operation, args) {
-    const { FonDump, FonError, FonIndexedFile } = api;
+    const { FonDump, FonError, FonIndexedFile, FonLazyFile } = api;
+    if (records instanceof FonLazyFile) {
+        switch (operation) {
+            case 'fields':
+            case 'load': {
+                const row = operation === 'fields' ? records.fields(args[0]) : records.load(args[0], args[1]);
+                try {
+                    return row.serialize();
+                } finally {
+                    row.free();
+                }
+            }
+            case 'preload':
+                return records.preload(args[0]);
+            case 'verify':
+                return records.verify();
+            case 'unload':
+                return records.unload(args[0], args[1]);
+            case 'update': {
+                const changes = api.FonCollection.deserialize(args[1]);
+                try {
+                    return records.update(args[0], changes);
+                } finally {
+                    changes.free();
+                }
+            }
+            case 'serialize':
+                return records.serialize();
+            case 'select':
+                throw new FonError('INVALID_ARGUMENT', 'select is unavailable in lazy mode');
+        }
+    }
     switch (operation) {
         case 'open':
-            records = openSource(args[0], args[1], args[2]);
+            records = openSource(args[0], args[1], args[2], args[3]);
             return;
         case 'get': {
             const record = records.get(args[0]);
             try {
                 return record?.serialize() ?? null;
             } finally {
-                if (records instanceof FonIndexedFile) {
+                if (records instanceof FonIndexedFile || records instanceof FonLazyFile) {
                     record?.free();
                 }
             }
